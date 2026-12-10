@@ -25,8 +25,12 @@ internal static partial class DeploymentLogRedactor
         (?ix)
         (?<prefix> (?<![\w-]) --token (?: [ \t]* = [ \t]* | (?: [ \t] | \\(?:t|u0009|u0020) )+ ) )
         (?:
-            (?<quote> \\+ (?: u0022 | ["'] ) | ["'] )
-            [^\r\n]*? (?: \k<quote> | (?=[\r\n]|\z) )
+            (?<quote> \\+ (?: u0022 | ["'] ) )
+            (?:(?!(?<!\\)\k<quote>)[^\r\n])*
+            (?: (?<!\\)\k<quote> | (?=[\r\n]|\z) )
+            | (?<quote> ["'] )
+            (?:(?!\k<quote>)(?>\\[^\r\n]|[^\r\n]))*
+            (?: \k<quote> | (?=[\r\n]|\z) )
             | [^\s"']+
         )
         """)]
@@ -35,7 +39,7 @@ internal static partial class DeploymentLogRedactor
     [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")]
     private static partial Regex JsonWebToken();
 
-    [GeneratedRegex(@"^(?:\[[A-Za-z0-9][A-Za-z0-9_.:/@+, -]*\][ \t]*)+(?=\s|$)")]
+    [GeneratedRegex(@"^(?:\[[A-Za-z0-9][A-Za-z0-9_.:/@+, -]*\][ \t]*)+(?=\s|:|$)")]
     private static partial Regex PlainTextLogPrefix();
 
     [GeneratedRegex("""
@@ -65,7 +69,7 @@ internal static partial class DeploymentLogRedactor
         }
         catch (JsonException)
         {
-            return JsonValue.Create(LooksLikeJson(log) ? UnformattableDiagnostic : RedactPlainText(log, embeddedDepth: 0));
+            return JsonValue.Create(RedactPlainText(log, embeddedDepth: 0));
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
@@ -126,7 +130,11 @@ internal static partial class DeploymentLogRedactor
         {
             return Encoding.UTF8.GetString(RedactJson(text, embeddedDepth + 1).WrittenSpan);
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
+        catch (JsonException)
+        {
+            return RedactPlainText(text, embeddedDepth);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
             return UnformattableDiagnostic;
         }
@@ -139,6 +147,9 @@ internal static partial class DeploymentLogRedactor
         int textOffset = 0;
         int byteOffset = 0;
         int searchOffset = 0;
+        bool startsWithJson = LooksLikeJson(text);
+        int contentOffset = text.Length - text.AsSpan().TrimStart().Length;
+        Match token = TokenOption().Match(text);
         while (searchOffset < text.Length)
         {
             Match match = JsonFragmentStart().Match(text, searchOffset);
@@ -153,11 +164,29 @@ internal static partial class DeploymentLogRedactor
                 continue;
             }
 
+            while (token.Success && token.Index + token.Length <= match.Index)
+            {
+                token = token.NextMatch();
+            }
+
+            if (token.Success && token.Index < match.Index)
+            {
+                // Keep the entire argument together for redaction, even when its value contains JSON.
+                searchOffset = token.Index + token.Length;
+                continue;
+            }
+
+            bool isLeadingJson = result is null && startsWithJson;
+            if (isLeadingJson && match.Index != contentOffset)
+            {
+                return UnformattableDiagnostic;
+            }
+
             result ??= new StringBuilder(text.Length);
             result.Append(Redact(text[textOffset..match.Index]));
             if (embeddedDepth >= MaxEmbeddedJsonDepth)
             {
-                return result.Append(UnformattableDiagnostic).ToString();
+                return isLeadingJson ? UnformattableDiagnostic : result.Append(UnformattableDiagnostic).ToString();
             }
 
             utf8 ??= Encoding.UTF8.GetBytes(text);
@@ -171,16 +200,25 @@ internal static partial class DeploymentLogRedactor
             catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
             {
                 // A truncated fragment can still contain a credential after the last complete token.
-                return result.Append(UnformattableDiagnostic).ToString();
+                return isLeadingJson ? UnformattableDiagnostic : result.Append(UnformattableDiagnostic).ToString();
             }
 
             int fragmentLength = (int)reader.BytesConsumed;
             textOffset = match.Index + Encoding.UTF8.GetCharCount(utf8.AsSpan(fragmentOffset, fragmentLength));
             searchOffset = textOffset;
             byteOffset = fragmentOffset + fragmentLength;
+            if (token.Success && token.Index < textOffset)
+            {
+                token = TokenOption().Match(text, textOffset);
+            }
         }
 
-        return result is null ? Redact(text) : result.Append(Redact(text[textOffset..])).ToString();
+        if (result is not null)
+        {
+            return result.Append(Redact(text[textOffset..])).ToString();
+        }
+
+        return startsWithJson ? UnformattableDiagnostic : Redact(text);
     }
 
     private static void WriteRedactedValue(Utf8JsonWriter writer, JsonElement value, int embeddedDepth)

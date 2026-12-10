@@ -195,10 +195,17 @@ public class GetEnvironmentLogsHandlerTests
     [InlineData("[2026-12-10T16:16:00Z] plain text log", "[2026-12-10T16:16:00Z] plain text log")]
     [InlineData("[INFO][envmanager] starting", "[INFO][envmanager] starting")]
     [InlineData("[2026-12-10 16:16:00,123] starting", "[2026-12-10 16:16:00,123] starting")]
+    [InlineData("[0/3]: a limpar recursos", "[0/3]: a limpar recursos")]
+    [InlineData("""{"access_token":"fake-token"} cleanup complete""", """{"access_token":"[REDACTED]"} cleanup complete""")]
     [InlineData("""prefix {"Data":"run --token\tfake-token""", "prefix Diagnostic omitted because it could not be formatted safely.")]
     [InlineData("""[envmanager] API response {"access_token":"fake-token"} done""", """[envmanager] API response {"access_token":"[REDACTED]"} done""")]
     [InlineData("""ação {"access_token":"first-secret"} até [{"client_secret":"second-secret"}] fim""", """ação {"access_token":"[REDACTED]"} até [{"client_secret":"[REDACTED]"}] fim""")]
     [InlineData("""logs {placeholder} [retry] done""", """logs {placeholder} [retry] done""")]
+    [InlineData("""run --token='{"value":"fake-token"}' --force""", "run --token='[REDACTED]' --force")]
+    [InlineData("""run --token="{\"value\":\"fake-token\"}" --force""", """run --token="[REDACTED]" --force""")]
+    [InlineData("""run --token=\"{\\\"value\\\":\\\"fake-token\\\"}\" --force""", """run --token=\"[REDACTED]\" --force""")]
+    [InlineData("""before {"stage":"setup"} run --token='{"value":"fake-token"}' after {"access_token":"other-secret"}""",
+        """before {"stage":"setup"} run --token='[REDACTED]' after {"access_token":"[REDACTED]"}""")]
     public async Task Run_KeepsLogsThatAreNotJsonAsStringsAndMissingLogsAsNull(string log, string expectedLog)
     {
         // Arrange

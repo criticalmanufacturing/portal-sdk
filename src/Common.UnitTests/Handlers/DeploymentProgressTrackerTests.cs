@@ -115,7 +115,9 @@ namespace Common.UnitTests.Services
         [InlineData(true, "--token='test secret'")]
         [InlineData(false, "--token=\\\"test-secret\\\"")]
         [InlineData(true, "--token=\\\\\\\"test secret\\\\\\\"")]
-        public void ProcessDeploymentMessage_MasksTokensInLiveLogOutput(bool wrapped, string tokenOption)
+        [InlineData(true, """--token='{"value":"test-secret"}'""", "--token='[REDACTED]'")]
+        [InlineData(false, "--token=\"{\\\"value\\\":\\\"test-secret\\\"}\"", "--token=\"[REDACTED]\"")]
+        public void ProcessDeploymentMessage_MasksTokensInLiveLogOutput(bool wrapped, string tokenOption, string? expectedOption = null)
         {
             var sessionMock = new Mock<ISession>();
             var tracker = new DeploymentProgressTracker<DeploymentStatus>(sessionMock.Object, new EnvironmentDeploymentStatusAdapter());
@@ -125,7 +127,7 @@ namespace Common.UnitTests.Services
                 DeploymentStatus = DeploymentStatus.Terminating
             });
             var message = new MbMessage { Data = wrapped ? JsonConvert.SerializeObject(payload) : payload };
-            string expectedOption = tokenOption.Replace("test-secret", "[REDACTED]").Replace("test secret", "[REDACTED]");
+            expectedOption ??= tokenOption.Replace("test-secret", "[REDACTED]").Replace("test secret", "[REDACTED]");
 
             tracker.ProcessDeploymentMessage("subject", message);
 
@@ -166,6 +168,8 @@ namespace Common.UnitTests.Services
                       "Data":{"Details":"First --token=fake-secret","access_token":"opaque-secret"},
                       "Data":"{\"access_token\":\"embedded-secret\",\"stage\":\"cleanup\"}",
                       "Data":"[INFO][envmanager] API response {\"access_token\":\"prefixed-secret\"} done",
+                      "Data":"{\"access_token\":\"leading-secret\"} cleanup complete",
+                      "Data":"[0/3]: a limpar recursos",
                       "Data":"[{\"access_token\":\"truncated-secret\"",
                       "Data":"\uD800 --token=fake-secret",
                       "Data":"[envmanager] Last",
@@ -181,6 +185,8 @@ namespace Common.UnitTests.Services
                     """{"Details":"First --token=[REDACTED]","access_token":"[REDACTED]"}""",
                     """{"access_token":"[REDACTED]","stage":"cleanup"}""",
                     """[INFO][envmanager] API response {"access_token":"[REDACTED]"} done""",
+                    """{"access_token":"[REDACTED]"} cleanup complete""",
+                    "[0/3]: a limpar recursos",
                     "Diagnostic omitted because it could not be formatted safely.",
                     "Diagnostic omitted because it could not be formatted safely.",
                     "[envmanager] Last"

@@ -160,14 +160,14 @@ public class CustomerEnvironmentServicesTests
         _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(It.IsAny<CustomerEnvironmentCollection>()))
             .ReturnsAsync([20]);
         _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(20))
-            .ReturnsAsync("termination logs");
+            .ReturnsAsync("termination logs --token=test-secret");
 
         // Act
         var exception = await Assert.ThrowsAsync<Exception>(() => _services.TerminateOtherVersions(currentVersion, false, false, false));
 
         // Assert
         Assert.Equal("Stopping deploy process because termination of other environment versions failed. Environment Ids of failed terminations: 20.", exception.Message);
-        _sessionMock.Verify(s => s.LogError("\nCustomer Environment env version 2 (Id 20) did not terminate successfully. Termination logs:\n termination logs\n"), Times.Once);
+        _sessionMock.Verify(s => s.LogError("\nCustomer Environment env version 2 (Id 20) did not terminate successfully. Termination logs:\n termination logs --token=[REDACTED]\n"), Times.Once);
         _customerPortalClientMock.Verify(c => c.GetCustomerEnvironmentTerminationLogs(10), Times.Never);
     }
 

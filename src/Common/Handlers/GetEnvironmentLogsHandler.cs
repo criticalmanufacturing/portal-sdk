@@ -111,13 +111,14 @@ public class GetEnvironmentLogsHandler(
             return null;
         }
 
+        string redactedLogs = DeploymentLogRedactor.Redact(logs);
         try
         {
-            return JsonNode.Parse(logs);
+            return JsonNode.Parse(redactedLogs);
         }
         catch (JsonException)
         {
-            return JsonValue.Create(logs);
+            return JsonValue.Create(redactedLogs);
         }
     }
 }

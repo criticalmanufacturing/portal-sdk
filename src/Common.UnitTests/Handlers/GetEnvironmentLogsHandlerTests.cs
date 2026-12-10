@@ -80,6 +80,19 @@ public class GetEnvironmentLogsHandlerTests
     }
 
     [Fact]
+    public async Task Run_WithTermination_RedactsTokensAndPreservesStructuredLogs()
+    {
+        const string logs = """[{"StepId":"Post","Data":"Running --token=\"test secret\" --force\nToken: eyJtest.payload.signature"}]""";
+        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(logs);
+
+        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
+
+        JsonNode entry = Assert.Single(result["termination"]!.AsArray())!;
+        Assert.Equal("Post", entry["StepId"]!.GetValue<string>());
+        Assert.Equal("Running --token=\"[REDACTED]\" --force\nToken: [REDACTED]", entry["Data"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Run_KeepsLogsThatAreNotJsonAsStringsAndMissingLogsAsNull()
     {
         // Arrange

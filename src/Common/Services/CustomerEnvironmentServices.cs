@@ -262,7 +262,7 @@ internal class CustomerEnvironmentServices(
                 foreach (CustomerEnvironment ce in customerEnvironmentsToTerminate.Where(ce => ceTerminationFailedIds.Contains(ce.Id)))
                 {
                     var logs = await customerPortalClient.GetCustomerEnvironmentTerminationLogs(ce.Id);
-                    session.LogError($"\nCustomer Environment {ce.Name} {ce.DescribeVersion()} did not terminate successfully. Termination logs:\n {logs}\n");
+                    session.LogError($"\nCustomer Environment {ce.Name} {ce.DescribeVersion()} did not terminate successfully. Termination logs:\n {DeploymentLogRedactor.Redact(logs ?? string.Empty)}\n");
                 }
 
                 throw ex;

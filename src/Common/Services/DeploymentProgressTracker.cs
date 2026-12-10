@@ -158,7 +158,11 @@ public partial class DeploymentProgressTracker<TStatus>(ISession session, IDeplo
 
         if (message != null && !string.IsNullOrWhiteSpace(message.Data))
         {
-            string jsonString = message.Data.Trim('\"').Replace("\\\"", "\"");
+            string jsonString = message.Data.Trim();
+            if (jsonString.StartsWith('"'))
+            {
+                jsonString = JsonSerializer.Deserialize<string>(jsonString)!;
+            }
             
             using JsonDocument contentDocument = JsonDocument.Parse(jsonString);
             var root = contentDocument.RootElement;
@@ -208,7 +212,7 @@ public partial class DeploymentProgressTracker<TStatus>(ISession session, IDeplo
 
             if (!msg.StartsWith(_queuePositionMsg))
             {
-                session.LogInformation(msg);
+                session.LogInformation(DeploymentLogRedactor.Redact(msg));
             }
 
             if (adapter.IsStarted(statusObj))

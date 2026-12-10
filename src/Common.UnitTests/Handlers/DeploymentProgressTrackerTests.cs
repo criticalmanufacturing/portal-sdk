@@ -109,6 +109,29 @@ namespace Common.UnitTests.Services
             Assert.False(tracker.HasFailed);
         }
 
+        [Theory]
+        [InlineData(false, "--token=test-secret")]
+        [InlineData(false, "--TOKEN \"test secret\"")]
+        [InlineData(true, "--token='test secret'")]
+        public void ProcessDeploymentMessage_MasksTokensInLiveLogOutput(bool wrapped, string tokenOption)
+        {
+            var sessionMock = new Mock<ISession>();
+            var tracker = new DeploymentProgressTracker<DeploymentStatus>(sessionMock.Object, new EnvironmentDeploymentStatusAdapter());
+            var payload = JsonConvert.SerializeObject(new
+            {
+                Data = $"Executing entrypoint: dotnet CmfDeploy.dll {tokenOption} --force\nCleanup completed.",
+                DeploymentStatus = DeploymentStatus.Terminating
+            });
+            var message = new MbMessage { Data = wrapped ? JsonConvert.SerializeObject(payload) : payload };
+            string expectedOption = tokenOption.Replace("test-secret", "[REDACTED]").Replace("test secret", "[REDACTED]");
+
+            tracker.ProcessDeploymentMessage("subject", message);
+
+            sessionMock.Verify(s => s.LogInformation(
+                $"Executing entrypoint: dotnet CmfDeploy.dll {expectedOption} --force\nCleanup completed."), Times.Once);
+            Assert.True(tracker.HasStarted);
+        }
+
         [Fact]
         public void DeploymentProgressTracker_ProcessDeploymentMessage_UnknownOrNullMessage_LogsUnknown()
         {

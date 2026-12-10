@@ -4,6 +4,8 @@ using Cmf.CustomerPortal.Sdk.Common.Services;
 using Cmf.Foundation.BusinessObjects;
 using Cmf.Foundation.BusinessObjects.QueryObject;
 using Cmf.LightBusinessObjects.Infrastructure.Errors;
+using Cmf.MessageBus.Client;
+using Cmf.MessageBus.Messages;
 using Moq;
 using System.Data;
 
@@ -24,7 +26,8 @@ public class CustomerEnvironmentServicesTests
             _customerPortalClientMock.Object,
             _sessionMock.Object,
             _environmentUtilitiesMock.Object,
-            _environmentDeploymentHandlerMock.Object);
+            _environmentDeploymentHandlerMock.Object,
+            new DeploymentProgressTrackerFactory(_sessionMock.Object));
     }
 
     [Fact]
@@ -62,6 +65,88 @@ public class CustomerEnvironmentServicesTests
         // Assert
         _customerPortalClientMock.Verify(c => c.TerminateCustomerEnvironments(It.Is<List<long>>(ids => ids.SequenceEqual(new long[] { 20, 10 })), It.IsAny<OperationAttributeCollection>()), Times.Once);
         _sessionMock.Verify(s => s.LogInformation("Terminating version 2 (Id 20), version 1 (Id 10) of customer environment env; keeping version 3 (Id 30)..."), Times.Once);
+        _customerPortalClientMock.Verify(c => c.GetMessageBusTransport(), Times.Never);
+    }
+
+    [Fact]
+    public async Task TerminateOtherVersions_WhenUndeploying_StreamsTheLatestDeployedVersionWhileWaitingForAllVersions()
+    {
+        const string subject = "CUSTOMERPORTAL.DEPLOYMENT.12";
+        const string progress = "Cleaning the database";
+        var currentVersion = new CustomerEnvironment { Id = 40, Name = "env", Version = 4 };
+        var versions = new CustomerEnvironment[]
+        {
+            new() { Id = 30, Name = "env", Version = 1, Status = DeploymentStatus.DeploymentSucceeded },
+            new() { Id = 12, Name = "env", Version = 2, Status = DeploymentStatus.DeploymentPartiallySucceeded },
+            new() { Id = 20, Name = "env", Version = 3, Status = DeploymentStatus.NotDeployed }
+        };
+        SetupVersionsToTerminate(currentVersion, versions);
+
+        var messageBus = new Mock<IMessageBusTransport>();
+        OnMbMessageCallback? callback = null;
+        messageBus.Setup(m => m.Subscribe(subject, It.IsAny<OnMbMessageCallback>()))
+            .Callback<string, OnMbMessageCallback>((_, handler) => callback = handler);
+        _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).ReturnsAsync(messageBus.Object);
+
+        var message = new MbMessage
+        {
+            Data = System.Text.Json.JsonSerializer.Serialize(new { Data = progress, DeploymentStatus = DeploymentStatus.Terminating })
+        };
+        _customerPortalClientMock.Setup(c => c.TerminateCustomerEnvironments(
+                It.Is<List<long>>(ids => ids.SequenceEqual(new long[] { 30, 12, 20 })), It.IsAny<OperationAttributeCollection>()))
+            .Callback(() => callback!(subject, message))
+            .Returns(Task.CompletedTask);
+        var termination = new TaskCompletionSource<List<long>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(
+                It.Is<CustomerEnvironmentCollection>(items => items.SequenceEqual(versions))))
+            .Returns(termination.Task);
+
+        Task operation = _services.TerminateOtherVersions(currentVersion, true, true, true);
+
+        Assert.False(operation.IsCompleted);
+        _sessionMock.Verify(s => s.LogInformation(progress), Times.Once);
+        messageBus.Verify(m => m.Subscribe(It.IsAny<string>(), It.IsAny<OnMbMessageCallback>()), Times.Once);
+        messageBus.Verify(m => m.Unsubscribe(It.IsAny<string>(), It.IsAny<OnMbMessageCallback>()), Times.Never);
+
+        termination.SetResult([]);
+        await operation.WaitAsync(TimeSpan.FromSeconds(5));
+
+        messageBus.Verify(m => m.Unsubscribe(subject, callback!), Times.Once);
+    }
+
+    [Fact]
+    public async Task TerminateOtherVersions_WhenUndeployCannotStart_RemovesTheLiveLogSubscription()
+    {
+        const string subject = "CUSTOMERPORTAL.DEPLOYMENT.20";
+        var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
+        SetupVersionsToTerminate(currentVersion, new CustomerEnvironment { Id = 20, Name = "env", Version = 2 });
+        var messageBus = new Mock<IMessageBusTransport>();
+        _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).ReturnsAsync(messageBus.Object);
+        var error = new InvalidOperationException("Could not start termination.");
+        _customerPortalClientMock.Setup(c => c.TerminateCustomerEnvironments(It.IsAny<List<long>>(), It.IsAny<OperationAttributeCollection>()))
+            .ThrowsAsync(error);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _services.TerminateOtherVersions(currentVersion, true, true, true));
+
+        Assert.Same(error, exception);
+        messageBus.Verify(m => m.Unsubscribe(subject, It.IsAny<OnMbMessageCallback>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task TerminateOtherVersions_WhenLiveLogsAreUnavailable_StillUndeploys()
+    {
+        var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
+        SetupVersionsToTerminate(currentVersion, new CustomerEnvironment { Id = 20, Name = "env", Version = 2 });
+        _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).ThrowsAsync(new TimeoutException("MessageBus unavailable."));
+        _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(It.IsAny<CustomerEnvironmentCollection>()))
+            .ReturnsAsync([]);
+
+        await _services.TerminateOtherVersions(currentVersion, true, true, true);
+
+        _sessionMock.Verify(s => s.LogInformation("Live undeploy logs are unavailable for customer environment env version 2 (Id 20): MessageBus unavailable."), Times.Once);
+        _customerPortalClientMock.Verify(c => c.TerminateCustomerEnvironments(
+            It.Is<List<long>>(ids => ids.SequenceEqual(new long[] { 20 })), It.IsAny<OperationAttributeCollection>()), Times.Once);
     }
 
     [Fact]

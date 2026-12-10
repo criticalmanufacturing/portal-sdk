@@ -12,6 +12,13 @@ namespace Cmf.CustomerPortal.Sdk.Common;
 public interface IMessageBusTransport
 {
     void Subscribe(string subject, OnMbMessageCallback handler);
+
+    /// <summary>
+    /// Removes a message callback from a subject.
+    /// </summary>
+    /// <param name="subject">The subject that the callback subscribed to.</param>
+    /// <param name="handler">The callback to remove.</param>
+    void Unsubscribe(string subject, OnMbMessageCallback handler);
 }
 
 public class MessageBusTransportAdapter(Transport transport) : IMessageBusTransport
@@ -19,6 +26,12 @@ public class MessageBusTransportAdapter(Transport transport) : IMessageBusTransp
     public void Subscribe(string subject, OnMbMessageCallback handler)
     {
         transport.Subscribe(subject, handler);
+    }
+
+    /// <inheritdoc/>
+    public void Unsubscribe(string subject, OnMbMessageCallback handler)
+    {
+        transport.Unsubscribe(subject, handler);
     }
 }
 

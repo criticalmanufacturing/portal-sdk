@@ -5,6 +5,7 @@ using Cmf.Foundation.BusinessObjects;
 using Cmf.Foundation.BusinessObjects.QueryObject;
 using Cmf.Foundation.BusinessOrchestration.GenericServiceManagement.InputObjects;
 using Cmf.LightBusinessObjects.Infrastructure.Errors;
+using Cmf.MessageBus.Client;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -19,7 +20,8 @@ internal class CustomerEnvironmentServices(
     ICustomerPortalClient customerPortalClient,
     ISession session,
     IEnvironmentUtilities newEnvironmentUtilities,
-    IEnvironmentDeploymentHandler environmentDeploymentHandler) : ICustomerEnvironmentServices
+    IEnvironmentDeploymentHandler environmentDeploymentHandler,
+    IDeploymentProgressTrackerFactory deploymentProgressTrackerFactory) : ICustomerEnvironmentServices
 {
     public async Task<CustomerEnvironment> GetCustomerEnvironment(string name)
     {
@@ -226,15 +228,34 @@ internal class CustomerEnvironmentServices(
         {
             string versionsToTerminate = string.Join(", ", customerEnvironmentsToTerminate.Select(ce => ce.DescribeVersion()));
             session.LogInformation($"Terminating {versionsToTerminate} of customer environment {customerEnvironment.Name}; keeping {customerEnvironment.DescribeVersion()}...");
-            await customerPortalClient.TerminateCustomerEnvironments([.. customerEnvironmentsToTerminate.Select(ce => ce.Id)], terminateOperationAttributes);
 
-            // wait until they're terminated
-            List<long> ceTerminationFailedIds = await environmentDeploymentHandler.WaitForEnvironmentsToBeTerminated(customerEnvironmentsToTerminate);
+            Action? unsubscribe = null;
+            if (undeploy)
+            {
+                var versionToFollow = customerEnvironmentsToTerminate
+                    .OrderBy(ce => ce.Status == DeploymentStatus.NotDeployed)
+                    .ThenByDescending(ce => ce.Version)
+                    .First();
+                unsubscribe = await SubscribeToUndeployLogs(versionToFollow);
+            }
+
+            List<long> ceTerminationFailedIds;
+            try
+            {
+                await customerPortalClient.TerminateCustomerEnvironments([.. customerEnvironmentsToTerminate.Select(ce => ce.Id)], terminateOperationAttributes);
+                ceTerminationFailedIds = await environmentDeploymentHandler.WaitForEnvironmentsToBeTerminated(customerEnvironmentsToTerminate);
+            }
+            finally
+            {
+                unsubscribe?.Invoke();
+                session.LogPendingMessages();
+            }
 
             if (ceTerminationFailedIds?.Count > 0)
             {
                 string failedIdsString = string.Join(", ", ceTerminationFailedIds.Select(x => x.ToString()));
-                string errorMessage = $"Stopping deploy process because termination of other environment versions failed. Environment Ids of failed terminations: {failedIdsString}.";
+                string operation = undeploy ? "undeploy" : "deploy";
+                string errorMessage = $"Stopping {operation} process because termination of other environment versions failed. Environment Ids of failed terminations: {failedIdsString}.";
                 Exception ex = new(errorMessage);
                 session.LogError(ex);
 
@@ -252,6 +273,27 @@ internal class CustomerEnvironmentServices(
         else
         {
             session.LogInformation("There are no versions with an eligible status to be terminated.");
+        }
+    }
+
+    private async Task<Action?> SubscribeToUndeployLogs(CustomerEnvironment environment)
+    {
+        var subject = $"CUSTOMERPORTAL.DEPLOYMENT.{environment.Id}";
+        try
+        {
+            var messageBus = await customerPortalClient.GetMessageBusTransport();
+            var progressTracker = deploymentProgressTrackerFactory.CreateEnvironmentDeploymentTracker();
+            OnMbMessageCallback callback = progressTracker.ProcessDeploymentMessage;
+
+            session.LogInformation($"Showing live undeploy logs for customer environment {environment.Name} {environment.DescribeVersion()}...");
+            session.LogDebug($"Subscribing messagebus subject {subject}");
+            messageBus.Subscribe(subject, callback);
+            return () => messageBus.Unsubscribe(subject, callback);
+        }
+        catch (Exception ex)
+        {
+            session.LogInformation($"Live undeploy logs are unavailable for customer environment {environment.Name} {environment.DescribeVersion()}: {ex.Message}");
+            return null;
         }
     }
 }

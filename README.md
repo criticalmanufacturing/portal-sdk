@@ -182,6 +182,8 @@ Options:
 
 Creates a new Customer Environment version and terminates the other versions, removing deployments. This feature is in preview and may change.
 
+During undeploy, the command shows live logs from the most recent deployed version being terminated and waits for all selected versions to finish. If live logs are unavailable, the command reports that and continues waiting for termination.
+
 Equivalent to powershell cmdlet <a href="#undeploy-environment">Undeploy-Environment</a>
 
 Usage: `cmf-portal undeploy env <name> [options]` (alias: `undeploy environment`)
@@ -629,6 +631,8 @@ Options:
 ### Undeploy-Environment
 
 Creates a new CustomerEnvironment's version and terminates the other versions, removing deployments.
+
+During undeploy, the cmdlet shows live logs from the most recent deployed version being terminated and waits for all selected versions to finish.
 
 Equivalent to the console command <a href="#undeploy-env">undeploy env</a>
 

@@ -113,6 +113,8 @@ namespace Common.UnitTests.Services
         [InlineData(false, "--token=test-secret")]
         [InlineData(false, "--TOKEN \"test secret\"")]
         [InlineData(true, "--token='test secret'")]
+        [InlineData(false, "--token=\\\"test-secret\\\"")]
+        [InlineData(true, "--token=\\\\\\\"test secret\\\\\\\"")]
         public void ProcessDeploymentMessage_MasksTokensInLiveLogOutput(bool wrapped, string tokenOption)
         {
             var sessionMock = new Mock<ISession>();

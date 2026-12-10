@@ -1,4 +1,4 @@
-using System.Linq;
+using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -7,7 +7,15 @@ namespace Cmf.CustomerPortal.Sdk.Common.Services;
 
 internal static partial class DeploymentLogRedactor
 {
-    [GeneratedRegex("""(?ix)(?<prefix>(?<![\w-])--token(?:[ \t]*=[ \t]*|[ \t]+))(?:(?<quote>"|')[^\r\n]*?\k<quote>|[^\s"']+)""")]
+    [GeneratedRegex("""
+        (?ix)
+        (?<prefix> (?<![\w-]) --token (?: [ \t]* = [ \t]* | [ \t]+ ) )
+        (?:
+            (?<quote> \\+ (?: u0022 | ["'] ) | ["'] )
+            [^\r\n]*? (?: \k<quote> | (?=[\r\n]|\z) )
+            | [^\s"']+
+        )
+        """)]
     private static partial Regex TokenOption();
 
     [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")]
@@ -26,17 +34,26 @@ internal static partial class DeploymentLogRedactor
             return null;
         }
 
-        JsonNode? node;
+        JsonDocument document;
         try
         {
-            node = JsonNode.Parse(log);
+            document = JsonDocument.Parse(log);
         }
         catch (JsonException)
         {
             return JsonValue.Create(Redact(log));
         }
 
-        return RedactValues(node);
+        using (document)
+        {
+            var buffer = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(buffer))
+            {
+                WriteRedactedValue(writer, document.RootElement);
+            }
+
+            return JsonNode.Parse(buffer.WrittenSpan);
+        }
     }
 
     public static string FormatStoredLog(string? log)
@@ -47,35 +64,34 @@ internal static partial class DeploymentLogRedactor
             : node?.ToJsonString() ?? string.Empty;
     }
 
-    private static JsonNode? RedactValues(JsonNode? node)
+    private static void WriteRedactedValue(Utf8JsonWriter writer, JsonElement value)
     {
-        switch (node)
+        switch (value.ValueKind)
         {
-            case JsonObject obj:
-                foreach (var (name, value) in obj.ToArray())
+            case JsonValueKind.Object:
+                // Enumerating properties preserves repeated fields and their original order.
+                writer.WriteStartObject();
+                foreach (JsonProperty property in value.EnumerateObject())
                 {
-                    JsonNode? redactedValue = RedactValues(value);
-                    if (!ReferenceEquals(value, redactedValue))
-                    {
-                        obj[name] = redactedValue;
-                    }
+                    writer.WritePropertyName(property.Name);
+                    WriteRedactedValue(writer, property.Value);
                 }
+                writer.WriteEndObject();
                 break;
-            case JsonArray array:
-                for (int index = 0; index < array.Count; index++)
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (JsonElement element in value.EnumerateArray())
                 {
-                    JsonNode? value = array[index];
-                    JsonNode? redactedValue = RedactValues(value);
-                    if (!ReferenceEquals(value, redactedValue))
-                    {
-                        array[index] = redactedValue;
-                    }
+                    WriteRedactedValue(writer, element);
                 }
+                writer.WriteEndArray();
                 break;
-            case JsonValue value when value.TryGetValue<string>(out string? text):
-                return JsonValue.Create(Redact(text));
+            case JsonValueKind.String:
+                writer.WriteStringValue(Redact(value.GetString()!));
+                break;
+            default:
+                value.WriteTo(writer);
+                break;
         }
-
-        return node;
     }
 }

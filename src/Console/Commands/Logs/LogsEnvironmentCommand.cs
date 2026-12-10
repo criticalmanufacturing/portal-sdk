@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.CommandLine;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
@@ -156,9 +157,27 @@ class LogsEnvironmentCommand : BaseCommand
         _ => key
     };
 
-    private static LogRow ToRow(JsonNode entry) => entry is JsonObject fields
-        ? new LogRow(LogLevelName(fields[LogLevelHeader]), Text(fields[StepIdHeader]), Text(fields[DataHeader]))
-        : new LogRow(DefaultLogLevel, TableOutput.EmptyValue, Text(entry));
+    private static LogRow ToRow(JsonNode entry)
+    {
+        if (entry is not JsonObject fields)
+        {
+            return new LogRow(DefaultLogLevel, TableOutput.EmptyValue, Text(entry));
+        }
+
+        JsonElement element = JsonSerializer.SerializeToElement(fields);
+        element.TryGetProperty(LogLevelHeader, out JsonElement level);
+        element.TryGetProperty(StepIdHeader, out JsonElement stepId);
+        string[] data = element.EnumerateObject()
+            .Where(property => property.NameEquals(DataHeader))
+            .Select(property => Text(AsNode(property.Value)))
+            .ToArray();
+
+        return new LogRow(LogLevelName(AsNode(level)), Text(AsNode(stepId)),
+            data.Length == 0 ? TableOutput.EmptyValue : string.Join("\n", data));
+    }
+
+    private static JsonNode AsNode(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Undefined ? null : JsonNode.Parse(value.GetRawText());
 
     /// <summary>
     /// Name of a log level, which the portal sends as a <see cref="LogLevel"/> number.

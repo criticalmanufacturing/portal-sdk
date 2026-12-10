@@ -4,6 +4,7 @@ using Cmf.CustomerPortal.Sdk.Common.Handlers;
 using Cmf.CustomerPortal.Sdk.Common.Services;
 using Moq;
 using System.IO.Abstractions.TestingHelpers;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Common.UnitTests.Handlers;
@@ -96,6 +97,21 @@ public class GetEnvironmentLogsHandlerTests
         Assert.Equal(1, entry["Count"]!.GetValue<int>());
         Assert.True(entry["Enabled"]!.GetValue<bool>());
         Assert.Null(entry["Details"]);
+    }
+
+    [Fact]
+    public async Task Run_WithDuplicateFields_PreservesAndRedactsEveryValueInJsonOutput()
+    {
+        const string logs = """[{"Data":"run --token=\\\"fake-token\\\" --force","Data":"run --token\tother-token --force"}]""";
+        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(logs);
+
+        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
+
+        using JsonDocument exported = JsonDocument.Parse(result.ToJsonString());
+        var properties = exported.RootElement.GetProperty("termination")[0].EnumerateObject().ToArray();
+        Assert.Equal(["Data", "Data"], properties.Select(property => property.Name));
+        Assert.Equal(["""run --token=\"[REDACTED]\" --force""", "run --token\t[REDACTED] --force"],
+            properties.Select(property => property.Value.GetString()));
     }
 
     [Fact]

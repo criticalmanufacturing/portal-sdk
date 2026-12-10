@@ -109,7 +109,6 @@ public partial class CustomerPortalClient
     internal async Task ConnectMessageBusAsync(Transport messageBus, MessageBusTokenRefresher tokenRefresher, TimeSpan timeout)
     {
         var connection = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        bool connectionEstablished = false;
         Connection.ConnectHandler onConnected = () => connection.TrySetResult();
 
         messageBus.Connected += onConnected;
@@ -118,16 +117,8 @@ public partial class CustomerPortalClient
         messageBus.InformationMessage += session.LogDebug;
         messageBus.Exception += message =>
         {
-            if (Volatile.Read(ref connectionEstablished))
-            {
-                session.LogError(new Exception(message));
-            }
-            else
-            {
-                // The caller decides how to report startup failures, including an optional live-log connection.
-                session.LogDebug(message);
-            }
-
+            // The transport reconnects automatically. The caller reports terminal operation errors.
+            session.LogDebug(message);
             tokenRefresher.OnTransportException(message);
         };
 
@@ -154,7 +145,6 @@ public partial class CustomerPortalClient
             messageBus.Connected -= onConnected;
         }
 
-        Volatile.Write(ref connectionEstablished, true);
         session.LogDebug("Message Bus connected with success!");
     }
 

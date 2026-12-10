@@ -176,6 +176,7 @@ public class CustomerEnvironmentServicesTests
     [Theory]
     [InlineData("termination logs --token=test-secret", "termination logs --token=[REDACTED]")]
     [InlineData("""[{"Data":"termination logs --token\tfake\u002Btoken --force"}]""", """[{"Data":"termination logs --token\t[REDACTED] --force"}]""")]
+    [InlineData("""[{"Data":"first --token=fake-token","Data":"second --token=another-token"}]""", """[{"Data":"first --token=[REDACTED]","Data":"second --token=[REDACTED]"}]""")]
     public async Task TerminateOtherVersions_WhenTerminationFails_LogsTheTerminationLogsOfTheFailedVersionsAndThrows(
         string logs, string expectedLogs)
     {

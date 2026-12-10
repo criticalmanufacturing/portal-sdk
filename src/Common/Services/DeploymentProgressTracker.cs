@@ -1,6 +1,7 @@
 using Cmf.CustomerPortal.BusinessObjects;
 using Cmf.MessageBus.Messages;
 using System;
+using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -167,10 +168,6 @@ public partial class DeploymentProgressTracker<TStatus>(ISession session, IDeplo
             using JsonDocument contentDocument = JsonDocument.Parse(jsonString);
             var root = contentDocument.RootElement;
 
-            var msg = root.TryGetProperty("Data", out var dataToken)
-                ? dataToken.GetString() ?? string.Empty
-                : string.Empty;
-
             if (!root.TryGetProperty("DeploymentStatus", out var statusElement))
             {
                 throw new InvalidOperationException("DeploymentStatus missing");
@@ -182,37 +179,13 @@ public partial class DeploymentProgressTracker<TStatus>(ISession session, IDeplo
                 throw new InvalidOperationException("DeploymentStatus is null");
             }
             
-            var match = QueuePositionRegex().Match(msg);
-            if (match.Success && !HasStarted)
+            var logEntries = root.EnumerateObject()
+                .Where(property => property.NameEquals("Data"))
+                .Select(property => property.Value.GetString() ?? string.Empty)
+                .DefaultIfEmpty(string.Empty);
+            foreach (string entry in logEntries)
             {
-                var position = match.Groups[1].Value;
-
-                if (!string.IsNullOrWhiteSpace(position))
-                {
-                    try
-                    {
-                        _queuePositionCursorCoordinates ??= Console.GetCursorPosition();
-
-                        msg = $"{_queuePositionMsg} {position}";
-                        Console.SetCursorPosition(_queuePositionCursorCoordinates.Value.left, _queuePositionCursorCoordinates.Value.top - 1);
-                        session.LogInformation(msg);
-
-                        _queuePositionLoadingCursorCoordinates = (_queuePositionCursorCoordinates.Value.left + msg.Length, _queuePositionCursorCoordinates.Value.top - 1);
-                        Console.SetCursorPosition(0, Console.CursorTop);
-
-                        _presentLoading = true;
-                    }
-                    catch (Exception)
-                    {
-                        session.LogInformation($"{_queuePositionMsg} {position}");
-                        _presentLoading = true;
-                    }
-                }
-            }
-
-            if (!msg.StartsWith(_queuePositionMsg))
-            {
-                session.LogInformation(DeploymentLogRedactor.Redact(msg));
+                LogEntry(entry);
             }
 
             if (adapter.IsStarted(statusObj))
@@ -234,6 +207,38 @@ public partial class DeploymentProgressTracker<TStatus>(ISession session, IDeplo
         else
         {
             session.LogInformation("Unknown message received");
+        }
+    }
+
+    private void LogEntry(string message)
+    {
+        var match = QueuePositionRegex().Match(message);
+        if (match.Success && !HasStarted)
+        {
+            string position = match.Groups[1].Value;
+            string queueMessage = $"{_queuePositionMsg} {position}";
+            try
+            {
+                _queuePositionCursorCoordinates ??= Console.GetCursorPosition();
+
+                Console.SetCursorPosition(_queuePositionCursorCoordinates.Value.left, _queuePositionCursorCoordinates.Value.top - 1);
+                session.LogInformation(queueMessage);
+
+                _queuePositionLoadingCursorCoordinates = (_queuePositionCursorCoordinates.Value.left + queueMessage.Length, _queuePositionCursorCoordinates.Value.top - 1);
+                Console.SetCursorPosition(0, Console.CursorTop);
+            }
+            catch (Exception)
+            {
+                session.LogInformation(queueMessage);
+            }
+
+            _presentLoading = true;
+            return;
+        }
+
+        if (!message.StartsWith(_queuePositionMsg))
+        {
+            session.LogInformation(DeploymentLogRedactor.Redact(message));
         }
     }
 

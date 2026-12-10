@@ -200,7 +200,7 @@ public class CustomerEnvironmentServicesTests
         _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).Returns(async () =>
         {
             Task connecting = client.ConnectMessageBusAsync(messageBus, tokenRefresher, TimeSpan.FromMilliseconds(50));
-            messageBus.OnException("Test connection error.");
+            messageBus.OnException("""{"Data":"Test connection error --token\tfake\u002Btoken"}""");
             await connecting;
             return new MessageBusTransportAdapter(messageBus);
         });
@@ -209,12 +209,52 @@ public class CustomerEnvironmentServicesTests
 
         await _services.TerminateOtherVersions(currentVersion, true, true, true);
 
-        _sessionMock.Verify(s => s.LogDebug("Test connection error."), Times.Once);
+        _sessionMock.Verify(s => s.LogDebug("""{"Data":"Test connection error --token\t[REDACTED]"}"""), Times.Once);
+        _sessionMock.Verify(s => s.LogDebug(It.Is<string>(message => message.Contains("fake"))), Times.Never);
         _sessionMock.Verify(s => s.LogInformation("Live undeploy logs are unavailable for customer environment env version 2 (Id 20): Timed out waiting for client to connect to MessageBus"), Times.Once);
         _sessionMock.Verify(s => s.LogError(It.IsAny<string>()), Times.Never);
         _sessionMock.Verify(s => s.LogError(It.IsAny<Exception>()), Times.Never);
         _customerPortalClientMock.Verify(c => c.TerminateCustomerEnvironments(
             It.Is<List<long>>(ids => ids.SequenceEqual(new long[] { 20 })), It.IsAny<OperationAttributeCollection>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task TerminateOtherVersions_WhenLiveLogSetupFails_RedactsTheFallbackMessage()
+    {
+        var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
+        SetupVersionsToTerminate(currentVersion, new CustomerEnvironment { Id = 20, Name = "env", Version = 2 });
+        _customerPortalClientMock.Setup(c => c.GetMessageBusTransport())
+            .ThrowsAsync(new InvalidOperationException("Connection refused --token=fake-secret"));
+        _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(It.IsAny<CustomerEnvironmentCollection>()))
+            .ReturnsAsync([]);
+
+        await _services.TerminateOtherVersions(currentVersion, true, true, true);
+
+        _sessionMock.Verify(s => s.LogInformation(
+            "Live undeploy logs are unavailable for customer environment env version 2 (Id 20): Connection refused --token=[REDACTED]"), Times.Once);
+        _sessionMock.Verify(s => s.LogInformation(It.Is<string>(message => message.Contains("fake-secret"))), Times.Never);
+    }
+
+    [Fact]
+    public async Task TerminateOtherVersions_WhenFirstLogCannotBeRetrieved_LogsTheNextVersionAndThrowsTheTerminationError()
+    {
+        var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
+        SetupVersionsToTerminate(currentVersion,
+            new CustomerEnvironment { Id = 10, Name = "env", Version = 1 },
+            new CustomerEnvironment { Id = 20, Name = "env", Version = 2 });
+        _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(It.IsAny<CustomerEnvironmentCollection>()))
+            .ReturnsAsync([10, 20]);
+        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(10))
+            .ThrowsAsync(new InvalidOperationException("Log fetch failed --token=fake-secret"));
+        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(20))
+            .ReturnsAsync("version two logs");
+
+        var exception = await Assert.ThrowsAsync<Exception>(
+            () => _services.TerminateOtherVersions(currentVersion, true, true, true));
+
+        Assert.Equal("Stopping undeploy process because termination of other environment versions failed. Environment Ids of failed terminations: 10, 20.", exception.Message);
+        _sessionMock.Verify(s => s.LogError("Could not retrieve termination logs for Customer Environment env version 1 (Id 10): Log fetch failed --token=[REDACTED]"), Times.Once);
+        _sessionMock.Verify(s => s.LogError("\nCustomer Environment env version 2 (Id 20) did not terminate successfully. Termination logs:\n version two logs\n"), Times.Once);
     }
 
     [Theory]

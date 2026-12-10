@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Cmf.Foundation.BusinessOrchestration.ApplicationSettingManagement.InputObjects;
 using Cmf.MessageBus;
 using Cmf.MessageBus.Client;
+using Cmf.CustomerPortal.Sdk.Common.Services;
 
 namespace Cmf.CustomerPortal.Sdk.Common;
 
@@ -110,15 +111,16 @@ public partial class CustomerPortalClient
     {
         var connection = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Connection.ConnectHandler onConnected = () => connection.TrySetResult();
+        void LogDiagnostic(string message) => session.LogDebug(DeploymentLogRedactor.FormatStoredLog(message));
 
         messageBus.Connected += onConnected;
         messageBus.Connected += () => session.LogDebug("Message Bus Connect!");
         messageBus.Disconnected += () => session.LogDebug("Message Bus Disconnected!");
-        messageBus.InformationMessage += session.LogDebug;
+        messageBus.InformationMessage += LogDiagnostic;
         messageBus.Exception += message =>
         {
             // The transport reconnects automatically. The caller reports terminal operation errors.
-            session.LogDebug(message);
+            LogDiagnostic(message);
             tokenRefresher.OnTransportException(message);
         };
 

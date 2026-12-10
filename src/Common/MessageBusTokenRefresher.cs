@@ -1,3 +1,4 @@
+using Cmf.CustomerPortal.Sdk.Common.Services;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -77,7 +78,7 @@ internal sealed class MessageBusTokenRefresher(
         }
         catch (Exception ex)
         {
-            _session.LogDebug($"Failed to refresh the MessageBus security token, it will be retried on the next rejection: {ex.Message}");
+            _session.LogDebug($"Failed to refresh the MessageBus security token, it will be retried on the next rejection: {DeploymentLogRedactor.FormatStoredLog(ex.Message)}");
         }
         finally
         {

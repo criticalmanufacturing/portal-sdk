@@ -135,6 +135,24 @@ namespace Common.UnitTests.Services
         }
 
         [Fact]
+        public void ProcessDeploymentMessage_ReportsRepeatedDataFieldsInOrder()
+        {
+            var sessionMock = new Mock<ISession>();
+            var logs = new List<string>();
+            sessionMock.Setup(s => s.LogInformation(It.IsAny<string>())).Callback<string>(logs.Add);
+            var tracker = new DeploymentProgressTracker<DeploymentStatus>(sessionMock.Object, new EnvironmentDeploymentStatusAdapter());
+            var message = new MbMessage
+            {
+                Data = $$"""{"Data":"Queue Position: 2\n","Data":"First --token=fake-secret","Data":"Second","DeploymentStatus":{{(int)DeploymentStatus.Terminating}}}"""
+            };
+
+            tracker.ProcessDeploymentMessage("subject", message);
+
+            Assert.Equal(["Queue Position: 2", "First --token=[REDACTED]", "Second"], logs);
+            Assert.True(tracker.HasStarted);
+        }
+
+        [Fact]
         public void DeploymentProgressTracker_ProcessDeploymentMessage_UnknownOrNullMessage_LogsUnknown()
         {
             var sessionMock = new Mock<ISession>();

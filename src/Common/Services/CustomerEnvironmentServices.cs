@@ -262,8 +262,18 @@ internal class CustomerEnvironmentServices(
 
                 foreach (CustomerEnvironment ce in customerEnvironmentsToTerminate.Where(ce => ceTerminationFailedIds.Contains(ce.Id)))
                 {
-                    var logs = await customerPortalClient.GetCustomerEnvironmentTerminationLogs(ce.Id);
-                    session.LogError($"\nCustomer Environment {ce.Name} {ce.DescribeVersion()} did not terminate successfully. Termination logs:\n {DeploymentLogRedactor.FormatStoredLog(logs)}\n");
+                    string logs;
+                    try
+                    {
+                        logs = DeploymentLogRedactor.FormatStoredLog(await customerPortalClient.GetCustomerEnvironmentTerminationLogs(ce.Id));
+                    }
+                    catch (Exception logError)
+                    {
+                        session.LogError($"Could not retrieve termination logs for Customer Environment {ce.Name} {ce.DescribeVersion()}: {DeploymentLogRedactor.FormatStoredLog(logError.Message)}");
+                        continue;
+                    }
+
+                    session.LogError($"\nCustomer Environment {ce.Name} {ce.DescribeVersion()} did not terminate successfully. Termination logs:\n {logs}\n");
                 }
 
                 throw ex;
@@ -300,14 +310,14 @@ internal class CustomerEnvironmentServices(
                     }
                     catch (Exception ex)
                     {
-                        session.LogDebug($"Could not unsubscribe from MessageBus subject {subject}: {DeploymentLogRedactor.Redact(ex.Message)}");
+                        session.LogDebug($"Could not unsubscribe from MessageBus subject {subject}: {DeploymentLogRedactor.FormatStoredLog(ex.Message)}");
                     }
                 }
             };
         }
         catch (Exception ex)
         {
-            session.LogInformation($"Live undeploy logs are unavailable for customer environment {environment.Name} {environment.DescribeVersion()}: {ex.Message}");
+            session.LogInformation($"Live undeploy logs are unavailable for customer environment {environment.Name} {environment.DescribeVersion()}: {DeploymentLogRedactor.FormatStoredLog(ex.Message)}");
             return null;
         }
     }

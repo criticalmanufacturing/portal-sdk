@@ -77,14 +77,15 @@ public class MessageBusTokenRefresherTests
     {
         // Arrange
         var refresher = CreateRefresher();
-        _fetchTokens = () => Task.FromException<MessageBusTokens>(new HttpRequestException("portal unavailable"));
+        _fetchTokens = () => Task.FromException<MessageBusTokens>(new HttpRequestException("portal unavailable --token=fake-secret"));
 
         // Act
         refresher.OnTransportException(Unauthorized);
 
         // Assert
         Assert.Empty(_appliedTokens);
-        _sessionMock.Verify(s => s.LogDebug(It.Is<string>(m => m.Contains("portal unavailable"))), Times.Once);
+        _sessionMock.Verify(s => s.LogDebug(It.Is<string>(m => m.Contains("portal unavailable --token=[REDACTED]"))), Times.Once);
+        _sessionMock.Verify(s => s.LogDebug(It.Is<string>(m => m.Contains("fake-secret"))), Times.Never);
     }
 
     [Fact]

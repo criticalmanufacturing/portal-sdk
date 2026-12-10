@@ -114,18 +114,54 @@ public class GetEnvironmentLogsHandlerTests
             properties.Select(property => property.Value.GetString()));
     }
 
+    [Theory]
+    [InlineData("""{"Data":"run --token\tfake-token""")]
+    [InlineData("""  [{"Data":"run --token\u0009fake-token""")]
+    [InlineData("  \"run --token\\tfake-token")]
+    public async Task Run_WithTruncatedJson_DoesNotReturnTheRawDiagnostic(string truncatedLog)
+    {
+        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(truncatedLog);
+
+        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
+
+        Assert.Equal("Diagnostic omitted because it could not be formatted safely.", result["termination"]!.GetValue<string>());
+    }
+
     [Fact]
-    public async Task Run_KeepsLogsThatAreNotJsonAsStringsAndMissingLogsAsNull()
+    public async Task Run_WithStructuredCredentials_MasksOpaqueValuesAndPreservesOtherFields()
+    {
+        const string log = """
+            [{"Data":{"ACCESS_TOKEN":"opaque-first","access_token":"opaque-second",
+            "nested":{"client-secret":{"value":"opaque-third"},"refresh_token":null},"token_type":"Bearer","count":1}}]
+            """;
+        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(log);
+
+        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
+
+        JsonNode data = result["termination"]![0]!["Data"]!;
+        Assert.Equal("[REDACTED]", data["ACCESS_TOKEN"]!.GetValue<string>());
+        Assert.Equal("[REDACTED]", data["access_token"]!.GetValue<string>());
+        Assert.Equal("[REDACTED]", data["nested"]!["client-secret"]!.GetValue<string>());
+        Assert.Null(data["nested"]!["refresh_token"]);
+        Assert.Equal("Bearer", data["token_type"]!.GetValue<string>());
+        Assert.Equal(1, data["count"]!.GetValue<int>());
+    }
+
+    [Theory]
+    [InlineData("plain text log", "plain text log")]
+    [InlineData("[INFO] plain text log --token=opaque-secret", "[INFO] plain text log --token=[REDACTED]")]
+    [InlineData("""prefix {"Data":"run --token\tfake-token""", """prefix {"Data":"run --token\t[REDACTED]""")]
+    public async Task Run_KeepsLogsThatAreNotJsonAsStringsAndMissingLogsAsNull(string log, string expectedLog)
     {
         // Arrange
-        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentDeploymentLogs(EnvironmentId)).ReturnsAsync("plain text log");
+        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentDeploymentLogs(EnvironmentId)).ReturnsAsync(log);
         _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync((string)null!);
 
         // Act
         JsonObject logs = await _handler.Run("env", null, EnvironmentLogType.All);
 
         // Assert
-        Assert.Equal("plain text log", logs["installation"]!.GetValue<string>());
+        Assert.Equal(expectedLog, logs["installation"]!.GetValue<string>());
         Assert.True(logs.ContainsKey("termination"));
         Assert.Null(logs["termination"]);
     }

@@ -221,6 +221,7 @@ public class CustomerEnvironmentServicesTests
 
     [Theory]
     [InlineData("Connection refused --token=fake-secret", "Connection refused --token=[REDACTED]")]
+    [InlineData("""{"Data":"Connection refused --token\tfake-secret""", "Diagnostic omitted because it could not be formatted safely.")]
     [InlineData("""{"Data":"\uD800 --token=fake-secret"}""", "Diagnostic omitted because it could not be formatted safely.")]
     public async Task TerminateOtherVersions_WhenLiveLogSetupFails_RedactsTheFallbackMessage(string diagnostic, string safeDiagnostic)
     {

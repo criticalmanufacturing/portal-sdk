@@ -163,7 +163,7 @@ namespace Common.UnitTests.Services
             {
                 Data = $$"""
                     {
-                      "Data":{"Details":"First --token=fake-secret"},
+                      "Data":{"Details":"First --token=fake-secret","access_token":"opaque-secret"},
                       "Data":"\uD800 --token=fake-secret",
                       "Data":"Last",
                       "DeploymentStatus":{{(int)DeploymentStatus.Terminating}}
@@ -174,7 +174,7 @@ namespace Common.UnitTests.Services
             tracker.ProcessDeploymentMessage("subject", message);
 
             Assert.Equal(
-                ["""{"Details":"First --token=[REDACTED]"}""", "Diagnostic omitted because it could not be formatted safely.", "Last"],
+                ["""{"Details":"First --token=[REDACTED]","access_token":"[REDACTED]"}""", "Diagnostic omitted because it could not be formatted safely.", "Last"],
                 logs);
             Assert.True(tracker.HasStarted);
         }

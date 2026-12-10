@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -9,10 +10,18 @@ namespace Cmf.CustomerPortal.Sdk.Common.Services;
 internal static partial class DeploymentLogRedactor
 {
     private const string UnformattableDiagnostic = "Diagnostic omitted because it could not be formatted safely.";
+    private const string RedactedValue = "[REDACTED]";
+
+    private static readonly HashSet<string> CredentialFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "token", "accesstoken", "refreshtoken", "idtoken", "securitytoken", "messagebustoken",
+        "datagroupstoken", "messagebusdatagroupstoken", "personalaccesstoken", "pat", "authorization",
+        "password", "clientsecret", "apikey", "accesskey", "secretaccesskey", "secretkey"
+    };
 
     [GeneratedRegex("""
         (?ix)
-        (?<prefix> (?<![\w-]) --token (?: [ \t]* = [ \t]* | [ \t]+ ) )
+        (?<prefix> (?<![\w-]) --token (?: [ \t]* = [ \t]* | (?: [ \t] | \\(?:t|u0009|u0020) )+ ) )
         (?:
             (?<quote> \\+ (?: u0022 | ["'] ) | ["'] )
             [^\r\n]*? (?: \k<quote> | (?=[\r\n]|\z) )
@@ -24,10 +33,13 @@ internal static partial class DeploymentLogRedactor
     [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")]
     private static partial Regex JsonWebToken();
 
+    [GeneratedRegex(@"^\[(?:trace|debug|info|information|warn|warning|error|fatal|critical)\](?=\s|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PlainTextLogLevel();
+
     private static string Redact(string log)
     {
         string redactedOptions = TokenOption().Replace(log, "${prefix}${quote}[REDACTED]${quote}");
-        return JsonWebToken().Replace(redactedOptions, "[REDACTED]");
+        return JsonWebToken().Replace(redactedOptions, RedactedValue);
     }
 
     public static JsonNode? ParseStoredLog(string? log)
@@ -44,7 +56,9 @@ internal static partial class DeploymentLogRedactor
         }
         catch (JsonException)
         {
-            return JsonValue.Create(Redact(log));
+            ReadOnlySpan<char> content = log.AsSpan().TrimStart();
+            bool looksLikeJson = content[0] is '{' or '"' || (content[0] == '[' && !PlainTextLogLevel().IsMatch(content));
+            return JsonValue.Create(looksLikeJson ? UnformattableDiagnostic : Redact(log));
         }
         catch (ArgumentException)
         {
@@ -88,8 +102,17 @@ internal static partial class DeploymentLogRedactor
                 writer.WriteStartObject();
                 foreach (JsonProperty property in value.EnumerateObject())
                 {
-                    writer.WritePropertyName(property.Name);
-                    WriteRedactedValue(writer, property.Value);
+                    string name = property.Name;
+                    writer.WritePropertyName(name);
+                    if (property.Value.ValueKind != JsonValueKind.Null &&
+                        CredentialFields.Contains(name.Replace("_", string.Empty).Replace("-", string.Empty)))
+                    {
+                        writer.WriteStringValue(RedactedValue);
+                    }
+                    else
+                    {
+                        WriteRedactedValue(writer, property.Value);
+                    }
                 }
                 writer.WriteEndObject();
                 break;

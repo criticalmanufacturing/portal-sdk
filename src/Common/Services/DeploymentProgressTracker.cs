@@ -181,7 +181,7 @@ public partial class DeploymentProgressTracker<TStatus>(ISession session, IDeplo
             
             var logEntries = root.EnumerateObject()
                 .Where(property => property.NameEquals("Data"))
-                .Select(property => property.Value.GetString() ?? string.Empty)
+                .Select(property => DeploymentLogRedactor.FormatStoredLog(property.Value.GetRawText()))
                 .DefaultIfEmpty(string.Empty);
             foreach (string entry in logEntries)
             {
@@ -238,7 +238,7 @@ public partial class DeploymentProgressTracker<TStatus>(ISession session, IDeplo
 
         if (!message.StartsWith(_queuePositionMsg))
         {
-            session.LogInformation(DeploymentLogRedactor.Redact(message));
+            session.LogInformation(message);
         }
     }
 

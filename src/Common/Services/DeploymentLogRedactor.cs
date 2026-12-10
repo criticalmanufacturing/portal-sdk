@@ -1,3 +1,4 @@
+using System;
 using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -7,6 +8,8 @@ namespace Cmf.CustomerPortal.Sdk.Common.Services;
 
 internal static partial class DeploymentLogRedactor
 {
+    private const string UnformattableDiagnostic = "Diagnostic omitted because it could not be formatted safely.";
+
     [GeneratedRegex("""
         (?ix)
         (?<prefix> (?<![\w-]) --token (?: [ \t]* = [ \t]* | [ \t]+ ) )
@@ -21,7 +24,7 @@ internal static partial class DeploymentLogRedactor
     [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")]
     private static partial Regex JsonWebToken();
 
-    public static string Redact(string log)
+    private static string Redact(string log)
     {
         string redactedOptions = TokenOption().Replace(log, "${prefix}${quote}[REDACTED]${quote}");
         return JsonWebToken().Replace(redactedOptions, "[REDACTED]");
@@ -43,16 +46,28 @@ internal static partial class DeploymentLogRedactor
         {
             return JsonValue.Create(Redact(log));
         }
-
-        using (document)
+        catch (ArgumentException)
         {
-            var buffer = new ArrayBufferWriter<byte>();
-            using (var writer = new Utf8JsonWriter(buffer))
-            {
-                WriteRedactedValue(writer, document.RootElement);
-            }
+            return JsonValue.Create(UnformattableDiagnostic);
+        }
 
-            return JsonNode.Parse(buffer.WrittenSpan);
+        try
+        {
+            using (document)
+            {
+                var buffer = new ArrayBufferWriter<byte>();
+                using (var writer = new Utf8JsonWriter(buffer))
+                {
+                    WriteRedactedValue(writer, document.RootElement);
+                }
+
+                return JsonNode.Parse(buffer.WrittenSpan);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or JsonException)
+        {
+            // JSON can parse successfully while still containing an invalid Unicode escape in a string.
+            return JsonValue.Create(UnformattableDiagnostic);
         }
     }
 

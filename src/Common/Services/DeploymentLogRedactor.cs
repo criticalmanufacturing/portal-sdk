@@ -35,8 +35,16 @@ internal static partial class DeploymentLogRedactor
     [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")]
     private static partial Regex JsonWebToken();
 
-    [GeneratedRegex(@"^\[[A-Za-z0-9][A-Za-z0-9_.:/@+ -]*\](?=\s|$)")]
+    [GeneratedRegex(@"^(?:\[[A-Za-z0-9][A-Za-z0-9_.:/@+, -]*\][ \t]*)+(?=\s|$)")]
     private static partial Regex PlainTextLogPrefix();
+
+    [GeneratedRegex("""
+        (?x)
+        \{ (?=\s*(?:"|\}|\z))
+        | \[ (?=\s*(?:[\[\]{"0-9-]|true\b|false\b|null\b|\z))
+        | " (?=\s*(?:[\{\[]|\\+u00(?:7b|5b)))
+        """, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex JsonFragmentStart();
 
     private static string Redact(string log)
     {
@@ -57,7 +65,7 @@ internal static partial class DeploymentLogRedactor
         }
         catch (JsonException)
         {
-            return JsonValue.Create(LooksLikeJson(log) ? UnformattableDiagnostic : Redact(log));
+            return JsonValue.Create(LooksLikeJson(log) ? UnformattableDiagnostic : RedactPlainText(log, embeddedDepth: 0));
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
@@ -88,10 +96,15 @@ internal static partial class DeploymentLogRedactor
     private static ArrayBufferWriter<byte> RedactJson(string log, int embeddedDepth)
     {
         using JsonDocument document = JsonDocument.Parse(log);
+        return RedactJson(document.RootElement, embeddedDepth);
+    }
+
+    private static ArrayBufferWriter<byte> RedactJson(JsonElement value, int embeddedDepth)
+    {
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
         {
-            WriteRedactedValue(writer, document.RootElement, embeddedDepth);
+            WriteRedactedValue(writer, value, embeddedDepth);
         }
 
         return buffer;
@@ -101,7 +114,7 @@ internal static partial class DeploymentLogRedactor
     {
         if (!LooksLikeJson(text))
         {
-            return Redact(text);
+            return RedactPlainText(text, embeddedDepth);
         }
 
         if (embeddedDepth >= MaxEmbeddedJsonDepth)
@@ -117,6 +130,57 @@ internal static partial class DeploymentLogRedactor
         {
             return UnformattableDiagnostic;
         }
+    }
+
+    private static string RedactPlainText(string text, int embeddedDepth)
+    {
+        StringBuilder? result = null;
+        byte[]? utf8 = null;
+        int textOffset = 0;
+        int byteOffset = 0;
+        int searchOffset = 0;
+        while (searchOffset < text.Length)
+        {
+            Match match = JsonFragmentStart().Match(text, searchOffset);
+            if (!match.Success)
+            {
+                break;
+            }
+
+            if (text[match.Index] == '[' && PlainTextLogPrefix().IsMatch(text.AsSpan(match.Index)))
+            {
+                searchOffset = match.Index + 1;
+                continue;
+            }
+
+            result ??= new StringBuilder(text.Length);
+            result.Append(Redact(text[textOffset..match.Index]));
+            if (embeddedDepth >= MaxEmbeddedJsonDepth)
+            {
+                return result.Append(UnformattableDiagnostic).ToString();
+            }
+
+            utf8 ??= Encoding.UTF8.GetBytes(text);
+            int fragmentOffset = byteOffset + Encoding.UTF8.GetByteCount(text.AsSpan(textOffset, match.Index - textOffset));
+            var reader = new Utf8JsonReader(utf8.AsSpan(fragmentOffset));
+            try
+            {
+                using JsonDocument fragment = JsonDocument.ParseValue(ref reader);
+                result.Append(Encoding.UTF8.GetString(RedactJson(fragment.RootElement, embeddedDepth + 1).WrittenSpan));
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
+            {
+                // A truncated fragment can still contain a credential after the last complete token.
+                return result.Append(UnformattableDiagnostic).ToString();
+            }
+
+            int fragmentLength = (int)reader.BytesConsumed;
+            textOffset = match.Index + Encoding.UTF8.GetCharCount(utf8.AsSpan(fragmentOffset, fragmentLength));
+            searchOffset = textOffset;
+            byteOffset = fragmentOffset + fragmentLength;
+        }
+
+        return result is null ? Redact(text) : result.Append(Redact(text[textOffset..])).ToString();
     }
 
     private static void WriteRedactedValue(Utf8JsonWriter writer, JsonElement value, int embeddedDepth)

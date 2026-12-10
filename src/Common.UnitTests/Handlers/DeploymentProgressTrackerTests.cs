@@ -165,6 +165,7 @@ namespace Common.UnitTests.Services
                     {
                       "Data":{"Details":"First --token=fake-secret","access_token":"opaque-secret"},
                       "Data":"{\"access_token\":\"embedded-secret\",\"stage\":\"cleanup\"}",
+                      "Data":"[INFO][envmanager] API response {\"access_token\":\"prefixed-secret\"} done",
                       "Data":"[{\"access_token\":\"truncated-secret\"",
                       "Data":"\uD800 --token=fake-secret",
                       "Data":"[envmanager] Last",
@@ -179,6 +180,7 @@ namespace Common.UnitTests.Services
                 [
                     """{"Details":"First --token=[REDACTED]","access_token":"[REDACTED]"}""",
                     """{"access_token":"[REDACTED]","stage":"cleanup"}""",
+                    """[INFO][envmanager] API response {"access_token":"[REDACTED]"} done""",
                     "Diagnostic omitted because it could not be formatted safely.",
                     "Diagnostic omitted because it could not be formatted safely.",
                     "[envmanager] Last"

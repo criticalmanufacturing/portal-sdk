@@ -70,9 +70,11 @@ public class CustomerEnvironmentServicesTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task TerminateOtherVersions_WhenUndeploying_StreamsTheLatestDeployedVersionWhileWaitingForAllVersions(bool supportsUnsubscribe)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task TerminateOtherVersions_WhenUndeploying_StreamsTheLatestDeployedVersionWhileWaitingForAllVersions(
+        bool supportsUnsubscribe, bool unsubscribeFails)
     {
         const string subject = "CUSTOMERPORTAL.DEPLOYMENT.12";
         const string progress = "Cleaning the database";
@@ -87,6 +89,11 @@ public class CustomerEnvironmentServicesTests
 
         var messageBus = new Mock<IMessageBusTransport>();
         var unsubscribable = supportsUnsubscribe ? messageBus.As<IUnsubscribableMessageBusTransport>() : null;
+        if (unsubscribeFails)
+        {
+            unsubscribable!.Setup(m => m.Unsubscribe(subject, It.IsAny<OnMbMessageCallback>()))
+                .Throws(new InvalidOperationException("Transport disconnected."));
+        }
         OnMbMessageCallback? callback = null;
         messageBus.Setup(m => m.Subscribe(subject, It.IsAny<OnMbMessageCallback>()))
             .Callback<string, OnMbMessageCallback>((_, handler) => callback = handler);
@@ -116,17 +123,29 @@ public class CustomerEnvironmentServicesTests
         await operation.WaitAsync(TimeSpan.FromSeconds(5));
 
         unsubscribable?.Verify(m => m.Unsubscribe(subject, callback!), Times.Once);
+        _sessionMock.Verify(s => s.LogDebug($"Could not unsubscribe from MessageBus subject {subject}: Transport disconnected."),
+            unsubscribeFails ? Times.Once() : Times.Never());
+        _sessionMock.Verify(s => s.LogInformation("Other versions terminated!"), Times.Once);
+        _sessionMock.Verify(s => s.LogError(It.IsAny<string>()), Times.Never);
+        _sessionMock.Verify(s => s.LogError(It.IsAny<Exception>()), Times.Never);
         callback!(subject, message);
         _sessionMock.Verify(s => s.LogInformation(progress), Times.Once);
     }
 
-    [Fact]
-    public async Task TerminateOtherVersions_WhenUndeployCannotStart_RemovesTheLiveLogSubscription()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TerminateOtherVersions_WhenUndeployCannotStart_PreservesThePortalError(bool unsubscribeFails)
     {
         const string subject = "CUSTOMERPORTAL.DEPLOYMENT.20";
         var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
         SetupVersionsToTerminate(currentVersion, new CustomerEnvironment { Id = 20, Name = "env", Version = 2 });
         var messageBus = new Mock<IUnsubscribableMessageBusTransport>();
+        if (unsubscribeFails)
+        {
+            messageBus.Setup(m => m.Unsubscribe(subject, It.IsAny<OnMbMessageCallback>()))
+                .Throws(new InvalidOperationException("Transport disconnected."));
+        }
         _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).ReturnsAsync(messageBus.Object);
         var error = new InvalidOperationException("Could not start termination.");
         _customerPortalClientMock.Setup(c => c.TerminateCustomerEnvironments(It.IsAny<List<long>>(), It.IsAny<OperationAttributeCollection>()))
@@ -137,6 +156,31 @@ public class CustomerEnvironmentServicesTests
 
         Assert.Same(error, exception);
         messageBus.Verify(m => m.Unsubscribe(subject, It.IsAny<OnMbMessageCallback>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task TerminateOtherVersions_WhenUnsubscribeFails_StillLogsTheFailedVersions()
+    {
+        const string subject = "CUSTOMERPORTAL.DEPLOYMENT.20";
+        var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
+        SetupVersionsToTerminate(currentVersion,
+            new CustomerEnvironment { Id = 10, Name = "env", Version = 1 },
+            new CustomerEnvironment { Id = 20, Name = "env", Version = 2 });
+        var messageBus = new Mock<IUnsubscribableMessageBusTransport>();
+        messageBus.Setup(m => m.Unsubscribe(subject, It.IsAny<OnMbMessageCallback>()))
+            .Throws(new InvalidOperationException("Transport disconnected."));
+        _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).ReturnsAsync(messageBus.Object);
+        _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(It.IsAny<CustomerEnvironmentCollection>()))
+            .ReturnsAsync([10, 20]);
+        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(10)).ReturnsAsync("version one logs");
+        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(20)).ReturnsAsync("version two logs");
+
+        var exception = await Assert.ThrowsAsync<Exception>(
+            () => _services.TerminateOtherVersions(currentVersion, true, true, true));
+
+        Assert.Equal("Stopping undeploy process because termination of other environment versions failed. Environment Ids of failed terminations: 10, 20.", exception.Message);
+        _sessionMock.Verify(s => s.LogError(It.Is<string>(log => log.Contains("version one logs"))), Times.Once);
+        _sessionMock.Verify(s => s.LogError(It.Is<string>(log => log.Contains("version two logs"))), Times.Once);
     }
 
     [Fact]

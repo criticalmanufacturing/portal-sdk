@@ -294,7 +294,14 @@ internal class CustomerEnvironmentServices(
                 Volatile.Write(ref progressTracker, null);
                 if (messageBus is IUnsubscribableMessageBusTransport unsubscribable)
                 {
-                    unsubscribable.Unsubscribe(subject, callback);
+                    try
+                    {
+                        unsubscribable.Unsubscribe(subject, callback);
+                    }
+                    catch (Exception ex)
+                    {
+                        session.LogDebug($"Could not unsubscribe from MessageBus subject {subject}: {DeploymentLogRedactor.Redact(ex.Message)}");
+                    }
                 }
             };
         }

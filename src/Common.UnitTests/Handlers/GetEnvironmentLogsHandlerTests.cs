@@ -79,17 +79,23 @@ public class GetEnvironmentLogsHandlerTests
         _customerPortalClientMock.Verify(c => c.GetCustomerEnvironmentDeploymentLogs(It.IsAny<long>()), Times.Never);
     }
 
-    [Fact]
-    public async Task Run_WithTermination_RedactsTokensAndPreservesStructuredLogs()
+    [Theory]
+    [InlineData("""Running --token=\"test secret\" --force\nToken: eyJtest.payload.signature""", "Running --token=\"[REDACTED]\" --force\nToken: [REDACTED]")]
+    [InlineData("""Running --token\tfake-token --force""", "Running --token\t[REDACTED] --force")]
+    [InlineData("""Running --token=fake\u002Btoken --force""", "Running --token=[REDACTED] --force")]
+    public async Task Run_WithTermination_RedactsTokensAndPreservesStructuredLogs(string encodedLog, string expectedLog)
     {
-        const string logs = """[{"StepId":"Post","Data":"Running --token=\"test secret\" --force\nToken: eyJtest.payload.signature"}]""";
+        string logs = $$"""[{"StepId":"Post","Data":"{{encodedLog}}","Count":1,"Enabled":true,"Details":null}]""";
         _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(logs);
 
         JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
 
         JsonNode entry = Assert.Single(result["termination"]!.AsArray())!;
         Assert.Equal("Post", entry["StepId"]!.GetValue<string>());
-        Assert.Equal("Running --token=\"[REDACTED]\" --force\nToken: [REDACTED]", entry["Data"]!.GetValue<string>());
+        Assert.Equal(expectedLog, entry["Data"]!.GetValue<string>());
+        Assert.Equal(1, entry["Count"]!.GetValue<int>());
+        Assert.True(entry["Enabled"]!.GetValue<bool>());
+        Assert.Null(entry["Details"]);
     }
 
     [Fact]

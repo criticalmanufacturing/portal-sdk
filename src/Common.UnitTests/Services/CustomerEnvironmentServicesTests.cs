@@ -8,6 +8,7 @@ using Cmf.MessageBus.Client;
 using Cmf.MessageBus.Messages;
 using Moq;
 using System.Data;
+using System.IO.Abstractions.TestingHelpers;
 
 namespace Common.UnitTests.Services;
 
@@ -68,8 +69,10 @@ public class CustomerEnvironmentServicesTests
         _customerPortalClientMock.Verify(c => c.GetMessageBusTransport(), Times.Never);
     }
 
-    [Fact]
-    public async Task TerminateOtherVersions_WhenUndeploying_StreamsTheLatestDeployedVersionWhileWaitingForAllVersions()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TerminateOtherVersions_WhenUndeploying_StreamsTheLatestDeployedVersionWhileWaitingForAllVersions(bool supportsUnsubscribe)
     {
         const string subject = "CUSTOMERPORTAL.DEPLOYMENT.12";
         const string progress = "Cleaning the database";
@@ -83,6 +86,7 @@ public class CustomerEnvironmentServicesTests
         SetupVersionsToTerminate(currentVersion, versions);
 
         var messageBus = new Mock<IMessageBusTransport>();
+        var unsubscribable = supportsUnsubscribe ? messageBus.As<IUnsubscribableMessageBusTransport>() : null;
         OnMbMessageCallback? callback = null;
         messageBus.Setup(m => m.Subscribe(subject, It.IsAny<OnMbMessageCallback>()))
             .Callback<string, OnMbMessageCallback>((_, handler) => callback = handler);
@@ -106,12 +110,14 @@ public class CustomerEnvironmentServicesTests
         Assert.False(operation.IsCompleted);
         _sessionMock.Verify(s => s.LogInformation(progress), Times.Once);
         messageBus.Verify(m => m.Subscribe(It.IsAny<string>(), It.IsAny<OnMbMessageCallback>()), Times.Once);
-        messageBus.Verify(m => m.Unsubscribe(It.IsAny<string>(), It.IsAny<OnMbMessageCallback>()), Times.Never);
+        unsubscribable?.Verify(m => m.Unsubscribe(It.IsAny<string>(), It.IsAny<OnMbMessageCallback>()), Times.Never);
 
         termination.SetResult([]);
         await operation.WaitAsync(TimeSpan.FromSeconds(5));
 
-        messageBus.Verify(m => m.Unsubscribe(subject, callback!), Times.Once);
+        unsubscribable?.Verify(m => m.Unsubscribe(subject, callback!), Times.Once);
+        callback!(subject, message);
+        _sessionMock.Verify(s => s.LogInformation(progress), Times.Once);
     }
 
     [Fact]
@@ -120,7 +126,7 @@ public class CustomerEnvironmentServicesTests
         const string subject = "CUSTOMERPORTAL.DEPLOYMENT.20";
         var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
         SetupVersionsToTerminate(currentVersion, new CustomerEnvironment { Id = 20, Name = "env", Version = 2 });
-        var messageBus = new Mock<IMessageBusTransport>();
+        var messageBus = new Mock<IUnsubscribableMessageBusTransport>();
         _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).ReturnsAsync(messageBus.Object);
         var error = new InvalidOperationException("Could not start termination.");
         _customerPortalClientMock.Setup(c => c.TerminateCustomerEnvironments(It.IsAny<List<long>>(), It.IsAny<OperationAttributeCollection>()))
@@ -138,19 +144,40 @@ public class CustomerEnvironmentServicesTests
     {
         var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
         SetupVersionsToTerminate(currentVersion, new CustomerEnvironment { Id = 20, Name = "env", Version = 2 });
-        _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).ThrowsAsync(new TimeoutException("MessageBus unavailable."));
+        var client = new CustomerPortalClient(_sessionMock.Object, new MockFileSystem());
+        var messageBus = new Transport(new TransportConfig
+        {
+            ApplicationName = "Test",
+            TenantName = "Test",
+            UseLoadBalancing = false,
+            GatewaysConfig = [new GatewayConfig { InternalAddress = "ws://127.0.0.1:65432" }]
+        });
+        var tokenRefresher = new MessageBusTokenRefresher(_sessionMock.Object, () => Task.FromResult(new MessageBusTokens("", "")), _ => { });
+        _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).Returns(async () =>
+        {
+            Task connecting = client.ConnectMessageBusAsync(messageBus, tokenRefresher, TimeSpan.FromMilliseconds(50));
+            messageBus.OnException("Test connection error.");
+            await connecting;
+            return new MessageBusTransportAdapter(messageBus);
+        });
         _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(It.IsAny<CustomerEnvironmentCollection>()))
             .ReturnsAsync([]);
 
         await _services.TerminateOtherVersions(currentVersion, true, true, true);
 
-        _sessionMock.Verify(s => s.LogInformation("Live undeploy logs are unavailable for customer environment env version 2 (Id 20): MessageBus unavailable."), Times.Once);
+        _sessionMock.Verify(s => s.LogDebug("Test connection error."), Times.Once);
+        _sessionMock.Verify(s => s.LogInformation("Live undeploy logs are unavailable for customer environment env version 2 (Id 20): Timed out waiting for client to connect to MessageBus"), Times.Once);
+        _sessionMock.Verify(s => s.LogError(It.IsAny<string>()), Times.Never);
+        _sessionMock.Verify(s => s.LogError(It.IsAny<Exception>()), Times.Never);
         _customerPortalClientMock.Verify(c => c.TerminateCustomerEnvironments(
             It.Is<List<long>>(ids => ids.SequenceEqual(new long[] { 20 })), It.IsAny<OperationAttributeCollection>()), Times.Once);
     }
 
-    [Fact]
-    public async Task TerminateOtherVersions_WhenTerminationFails_LogsTheTerminationLogsOfTheFailedVersionsAndThrows()
+    [Theory]
+    [InlineData("termination logs --token=test-secret", "termination logs --token=[REDACTED]")]
+    [InlineData("""[{"Data":"termination logs --token\tfake\u002Btoken --force"}]""", """[{"Data":"termination logs --token\t[REDACTED] --force"}]""")]
+    public async Task TerminateOtherVersions_WhenTerminationFails_LogsTheTerminationLogsOfTheFailedVersionsAndThrows(
+        string logs, string expectedLogs)
     {
         // Arrange
         var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
@@ -160,14 +187,14 @@ public class CustomerEnvironmentServicesTests
         _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(It.IsAny<CustomerEnvironmentCollection>()))
             .ReturnsAsync([20]);
         _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(20))
-            .ReturnsAsync("termination logs --token=test-secret");
+            .ReturnsAsync(logs);
 
         // Act
         var exception = await Assert.ThrowsAsync<Exception>(() => _services.TerminateOtherVersions(currentVersion, false, false, false));
 
         // Assert
         Assert.Equal("Stopping deploy process because termination of other environment versions failed. Environment Ids of failed terminations: 20.", exception.Message);
-        _sessionMock.Verify(s => s.LogError("\nCustomer Environment env version 2 (Id 20) did not terminate successfully. Termination logs:\n termination logs --token=[REDACTED]\n"), Times.Once);
+        _sessionMock.Verify(s => s.LogError($"\nCustomer Environment env version 2 (Id 20) did not terminate successfully. Termination logs:\n {expectedLogs}\n"), Times.Once);
         _customerPortalClientMock.Verify(c => c.GetCustomerEnvironmentTerminationLogs(10), Times.Never);
     }
 

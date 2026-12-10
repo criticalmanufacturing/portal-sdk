@@ -12,7 +12,13 @@ namespace Cmf.CustomerPortal.Sdk.Common;
 public interface IMessageBusTransport
 {
     void Subscribe(string subject, OnMbMessageCallback handler);
+}
 
+/// <summary>
+/// A MessageBus transport that can remove individual subscriptions.
+/// </summary>
+public interface IUnsubscribableMessageBusTransport : IMessageBusTransport
+{
     /// <summary>
     /// Removes a message callback from a subject.
     /// </summary>
@@ -21,7 +27,7 @@ public interface IMessageBusTransport
     void Unsubscribe(string subject, OnMbMessageCallback handler);
 }
 
-public class MessageBusTransportAdapter(Transport transport) : IMessageBusTransport
+public class MessageBusTransportAdapter(Transport transport) : IUnsubscribableMessageBusTransport
 {
     public void Subscribe(string subject, OnMbMessageCallback handler)
     {
@@ -89,50 +95,7 @@ public partial class CustomerPortalClient
                 messageBus.SetDataGroupToken(tokens.DataGroupsToken);
             });
 
-            // Register events
-            messageBus.Connected += () => { session.LogDebug("Message Bus Connect!"); };
-
-            messageBus.Disconnected += () => { session.LogDebug("Message Bus Disconnected!"); };
-
-            messageBus.InformationMessage += session.LogDebug;
-
-            messageBus.Exception += message =>
-            {
-                session.LogError(new Exception(message));
-                tokenRefresher.OnTransportException(message);
-            };
-
-            // start the message bus and wait up to 15s for connection
-            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Connection.ConnectHandler onConnected = () => tcs.TrySetResult(true);
-            messageBus.Connected += onConnected;
-
-            bool connected;
-            try
-            {
-                messageBus.Start();
-                if (!messageBus.IsConnected)
-                {
-                    await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(15)));
-                }
-
-                connected = messageBus.IsConnected;
-            }
-            finally
-            {
-                messageBus.Connected -= onConnected;
-            }
-
-            // if we failed to setup the message bus, throw error
-            if (!connected)
-            {
-                var error = new TimeoutException("Timed out waiting for client to connect to MessageBus");
-                session.LogError(error);
-                throw error;
-            }
-
-            session.LogDebug("Message Bus connected with success!");
-
+            await ConnectMessageBusAsync(messageBus, tokenRefresher, TimeSpan.FromSeconds(15));
             _transport = new MessageBusTransportAdapter(messageBus);
         }
         finally
@@ -141,6 +104,58 @@ public partial class CustomerPortalClient
         }
 
         return _transport;
+    }
+
+    internal async Task ConnectMessageBusAsync(Transport messageBus, MessageBusTokenRefresher tokenRefresher, TimeSpan timeout)
+    {
+        var connection = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool connectionEstablished = false;
+        Connection.ConnectHandler onConnected = () => connection.TrySetResult();
+
+        messageBus.Connected += onConnected;
+        messageBus.Connected += () => session.LogDebug("Message Bus Connect!");
+        messageBus.Disconnected += () => session.LogDebug("Message Bus Disconnected!");
+        messageBus.InformationMessage += session.LogDebug;
+        messageBus.Exception += message =>
+        {
+            if (Volatile.Read(ref connectionEstablished))
+            {
+                session.LogError(new Exception(message));
+            }
+            else
+            {
+                // The caller decides how to report startup failures, including an optional live-log connection.
+                session.LogDebug(message);
+            }
+
+            tokenRefresher.OnTransportException(message);
+        };
+
+        try
+        {
+            messageBus.Start();
+            if (!messageBus.IsConnected)
+            {
+                await Task.WhenAny(connection.Task, Task.Delay(timeout));
+            }
+
+            if (!messageBus.IsConnected)
+            {
+                throw new TimeoutException("Timed out waiting for client to connect to MessageBus");
+            }
+        }
+        catch
+        {
+            messageBus.Stop();
+            throw;
+        }
+        finally
+        {
+            messageBus.Connected -= onConnected;
+        }
+
+        Volatile.Write(ref connectionEstablished, true);
+        session.LogDebug("Message Bus connected with success!");
     }
 
     private static async Task<MessageBusTokens> FetchMessageBusTokens()

@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 
 [assembly: InternalsVisibleTo("Common.UnitTests")]
@@ -262,7 +263,7 @@ internal class CustomerEnvironmentServices(
                 foreach (CustomerEnvironment ce in customerEnvironmentsToTerminate.Where(ce => ceTerminationFailedIds.Contains(ce.Id)))
                 {
                     var logs = await customerPortalClient.GetCustomerEnvironmentTerminationLogs(ce.Id);
-                    session.LogError($"\nCustomer Environment {ce.Name} {ce.DescribeVersion()} did not terminate successfully. Termination logs:\n {DeploymentLogRedactor.Redact(logs ?? string.Empty)}\n");
+                    session.LogError($"\nCustomer Environment {ce.Name} {ce.DescribeVersion()} did not terminate successfully. Termination logs:\n {DeploymentLogRedactor.FormatStoredLog(logs)}\n");
                 }
 
                 throw ex;
@@ -282,13 +283,20 @@ internal class CustomerEnvironmentServices(
         try
         {
             var messageBus = await customerPortalClient.GetMessageBusTransport();
-            var progressTracker = deploymentProgressTrackerFactory.CreateEnvironmentDeploymentTracker();
-            OnMbMessageCallback callback = progressTracker.ProcessDeploymentMessage;
+            IDeploymentProgressTracker? progressTracker = deploymentProgressTrackerFactory.CreateEnvironmentDeploymentTracker();
+            OnMbMessageCallback callback = (topic, message) => Volatile.Read(ref progressTracker)?.ProcessDeploymentMessage(topic, message);
 
             session.LogInformation($"Showing live undeploy logs for customer environment {environment.Name} {environment.DescribeVersion()}...");
             session.LogDebug($"Subscribing messagebus subject {subject}");
             messageBus.Subscribe(subject, callback);
-            return () => messageBus.Unsubscribe(subject, callback);
+            return () =>
+            {
+                Volatile.Write(ref progressTracker, null);
+                if (messageBus is IUnsubscribableMessageBusTransport unsubscribable)
+                {
+                    unsubscribable.Unsubscribe(subject, callback);
+                }
+            };
         }
         catch (Exception ex)
         {

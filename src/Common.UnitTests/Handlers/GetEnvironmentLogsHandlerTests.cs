@@ -148,8 +148,51 @@ public class GetEnvironmentLogsHandlerTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Run_WithJsonSerializedInsideData_RedactsCredentialsAndKeepsDataAsText(bool doubleEncoded)
+    {
+        const string embedded = """[{"access_token":"opaque-secret","status":"complete"}]""";
+        string value = doubleEncoded ? JsonSerializer.Serialize(embedded) : embedded;
+        string log = JsonSerializer.Serialize(new[] { new { Data = value } });
+        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(log);
+
+        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
+
+        string data = result["termination"]![0]!["Data"]!.GetValue<string>();
+        if (doubleEncoded)
+        {
+            data = JsonSerializer.Deserialize<string>(data)!;
+        }
+
+        JsonNode entry = Assert.Single(JsonNode.Parse(data)!.AsArray())!;
+        Assert.Equal("[REDACTED]", entry["access_token"]!.GetValue<string>());
+        Assert.Equal("complete", entry["status"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Run_WithDeeplyEncodedJson_OmitsInnerTextInsteadOfReturningCredentials()
+    {
+        string data = """{"access_token":"opaque-secret"}""";
+        for (int level = 0; level < 10; level++)
+        {
+            data = JsonSerializer.Serialize(data);
+        }
+        string log = JsonSerializer.Serialize(new[] { new { Data = data } });
+        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(log);
+
+        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
+
+        string output = result.ToJsonString();
+        Assert.Contains("Diagnostic omitted because it could not be formatted safely.", output);
+        Assert.DoesNotContain("opaque-secret", output);
+    }
+
+    [Theory]
     [InlineData("plain text log", "plain text log")]
     [InlineData("[INFO] plain text log --token=opaque-secret", "[INFO] plain text log --token=[REDACTED]")]
+    [InlineData("[envmanager] plain text log --token=opaque-secret", "[envmanager] plain text log --token=[REDACTED]")]
+    [InlineData("[2026-12-10T16:16:00Z] plain text log", "[2026-12-10T16:16:00Z] plain text log")]
     [InlineData("""prefix {"Data":"run --token\tfake-token""", """prefix {"Data":"run --token\t[REDACTED]""")]
     public async Task Run_KeepsLogsThatAreNotJsonAsStringsAndMissingLogsAsNull(string log, string expectedLog)
     {

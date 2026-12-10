@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -11,6 +12,7 @@ internal static partial class DeploymentLogRedactor
 {
     private const string UnformattableDiagnostic = "Diagnostic omitted because it could not be formatted safely.";
     private const string RedactedValue = "[REDACTED]";
+    private const int MaxEmbeddedJsonDepth = 8;
 
     private static readonly HashSet<string> CredentialFields = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -33,8 +35,8 @@ internal static partial class DeploymentLogRedactor
     [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")]
     private static partial Regex JsonWebToken();
 
-    [GeneratedRegex(@"^\[(?:trace|debug|info|information|warn|warning|error|fatal|critical)\](?=\s|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex PlainTextLogLevel();
+    [GeneratedRegex(@"^\[[A-Za-z0-9][A-Za-z0-9_.:/@+ -]*\](?=\s|$)")]
+    private static partial Regex PlainTextLogPrefix();
 
     private static string Redact(string log)
     {
@@ -49,36 +51,15 @@ internal static partial class DeploymentLogRedactor
             return null;
         }
 
-        JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(log);
+            return JsonNode.Parse(RedactJson(log, embeddedDepth: 0).WrittenSpan);
         }
         catch (JsonException)
         {
-            ReadOnlySpan<char> content = log.AsSpan().TrimStart();
-            bool looksLikeJson = content[0] is '{' or '"' || (content[0] == '[' && !PlainTextLogLevel().IsMatch(content));
-            return JsonValue.Create(looksLikeJson ? UnformattableDiagnostic : Redact(log));
+            return JsonValue.Create(LooksLikeJson(log) ? UnformattableDiagnostic : Redact(log));
         }
-        catch (ArgumentException)
-        {
-            return JsonValue.Create(UnformattableDiagnostic);
-        }
-
-        try
-        {
-            using (document)
-            {
-                var buffer = new ArrayBufferWriter<byte>();
-                using (var writer = new Utf8JsonWriter(buffer))
-                {
-                    WriteRedactedValue(writer, document.RootElement);
-                }
-
-                return JsonNode.Parse(buffer.WrittenSpan);
-            }
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or JsonException)
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
             // JSON can parse successfully while still containing an invalid Unicode escape in a string.
             return JsonValue.Create(UnformattableDiagnostic);
@@ -93,7 +74,52 @@ internal static partial class DeploymentLogRedactor
             : node?.ToJsonString() ?? string.Empty;
     }
 
-    private static void WriteRedactedValue(Utf8JsonWriter writer, JsonElement value)
+    private static bool LooksLikeJson(string log)
+    {
+        ReadOnlySpan<char> content = log.AsSpan().TrimStart();
+        if (!content.IsEmpty && content[0] == '\uFEFF')
+        {
+            content = content[1..].TrimStart();
+        }
+
+        return !content.IsEmpty && (content[0] is '{' or '"' || (content[0] == '[' && !PlainTextLogPrefix().IsMatch(content)));
+    }
+
+    private static ArrayBufferWriter<byte> RedactJson(string log, int embeddedDepth)
+    {
+        using JsonDocument document = JsonDocument.Parse(log);
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            WriteRedactedValue(writer, document.RootElement, embeddedDepth);
+        }
+
+        return buffer;
+    }
+
+    private static string RedactTextValue(string text, int embeddedDepth)
+    {
+        if (!LooksLikeJson(text))
+        {
+            return Redact(text);
+        }
+
+        if (embeddedDepth >= MaxEmbeddedJsonDepth)
+        {
+            return UnformattableDiagnostic;
+        }
+
+        try
+        {
+            return Encoding.UTF8.GetString(RedactJson(text, embeddedDepth + 1).WrittenSpan);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
+        {
+            return UnformattableDiagnostic;
+        }
+    }
+
+    private static void WriteRedactedValue(Utf8JsonWriter writer, JsonElement value, int embeddedDepth)
     {
         switch (value.ValueKind)
         {
@@ -111,7 +137,7 @@ internal static partial class DeploymentLogRedactor
                     }
                     else
                     {
-                        WriteRedactedValue(writer, property.Value);
+                        WriteRedactedValue(writer, property.Value, embeddedDepth);
                     }
                 }
                 writer.WriteEndObject();
@@ -120,12 +146,12 @@ internal static partial class DeploymentLogRedactor
                 writer.WriteStartArray();
                 foreach (JsonElement element in value.EnumerateArray())
                 {
-                    WriteRedactedValue(writer, element);
+                    WriteRedactedValue(writer, element, embeddedDepth);
                 }
                 writer.WriteEndArray();
                 break;
             case JsonValueKind.String:
-                writer.WriteStringValue(Redact(value.GetString()!));
+                writer.WriteStringValue(RedactTextValue(value.GetString()!, embeddedDepth));
                 break;
             default:
                 value.WriteTo(writer);

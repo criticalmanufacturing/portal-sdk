@@ -76,10 +76,11 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
                     environment.Description = description;
                 }
 
-                if (target.HasValue)
-                {
-                    environment.DeploymentTarget = newEnvironmentUtilities.GetDeploymentTargetValue(target.Value);
-                }
+                string deploymentTarget = target.HasValue
+                    ? newEnvironmentUtilities.GetDeploymentTargetValue(target.Value)
+                    : environment.DeploymentTarget;
+                bool deploymentTargetChanged = environment.DeploymentTarget != deploymentTarget;
+                environment.DeploymentTarget = deploymentTarget;
                 environment.ChangeSet = null;
 
                 // check environment connection
@@ -92,16 +93,26 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
                     environment = await customerEnvironmentServices.CreateEnvironment(environment);
                 }
 
-                // Update environment with the parameters to be merged instead of overwriting
-                environment.Parameters = rawParameters;
-                environment = await customerEnvironmentServices.UpdateEnvironment(environment);
-
-                // update Deployment Package
                 if (!isInfrastructureAgent && !string.IsNullOrWhiteSpace(deploymentPackageName))
                 {
-                    await UpdateDeploymentPackage(environment, deploymentPackageName, licensesNames);
+                    if (deploymentTargetChanged)
+                    {
+                        // The package update uses the saved target to calculate defaults and valid keys.
+                        environment.DeploymentTarget = deploymentTarget;
+                        environment.Parameters = null;
+                        environment = await customerEnvironmentServices.UpdateEnvironment(environment);
+                    }
+
+                    // Merge incoming parameters only after Portal has attached the package that defines them.
+                    environment = await UpdateDeploymentPackage(environment, deploymentPackageName, licensesNames);
+                    if (description != null)
+                    {
+                        environment.Description = description;
+                    }
                 }
 
+                environment.Parameters = rawParameters;
+                environment = await customerEnvironmentServices.UpdateEnvironment(environment);
 
                 // terminate other versions
                 if (terminateOtherVersions)
@@ -179,13 +190,13 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
         /// <param name="environment">The environment version</param>
         /// <param name="deploymentPackageName">Name of the Deployment Package</param>
         /// <param name="licensesNames">Unique names of the licenses</param>
-        private async Task UpdateDeploymentPackage(CustomerEnvironment environment, string deploymentPackageName, string[] licensesNames)
+        private async Task<CustomerEnvironment> UpdateDeploymentPackage(CustomerEnvironment environment, string deploymentPackageName, string[] licensesNames)
         {
             // TODO: at the moment we do not allow changing the package without passing its mandatory licenses
             DeploymentPackage deploymentPackage = await customerPortalClient.GetObjectByName<DeploymentPackage>(deploymentPackageName);
             Session.LogInformation($"Setting deployment package {deploymentPackageName} (Id {deploymentPackage.Id}) on customer environment {environment.Name} {environment.DescribeVersion()}...");
 
-            await customerEnvironmentServices.UpdateDeploymentPackage(
+            return await customerEnvironmentServices.UpdateDeploymentPackage(
                 environment,
                 deploymentPackage,
                 [.. (await licenseService.GetLicensesByUniqueName(licensesNames)).Select(l => l.Id)]);

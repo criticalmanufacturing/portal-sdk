@@ -1,4 +1,5 @@
 ﻿using System.IO.Abstractions;
+using Autofac;
 using Autofac.Extras.Moq;
 using Cmf.CustomerPortal.BusinessObjects;
 using Cmf.CustomerPortal.Sdk.Common;
@@ -8,6 +9,7 @@ using Cmf.Foundation.Common.Base;
 using Cmf.Foundation.BusinessObjects;
 using Cmf.Foundation.Common.Licenses.Enums;
 using Moq;
+using System.IO.Abstractions.TestingHelpers;
 
 namespace Common.UnitTests.Handlers;
 
@@ -158,19 +160,44 @@ public class NewEnvironmentHandlerTests
             )), Times.Once);
     }
 
-    [Fact]
-    public async Task Run_CustomerEnvironmentExists_DeploymentPackageIsUpdated()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Run_ExistingEnvironment_SwitchesPackageBeforeMergingParameters(bool changesTarget)
     {
         // Arrange
-        using var mock = AutoMock.GetLoose();
+        const string parameterJson = """
+            {
+                "__dep_@criticalmanufacturing\\infrastructure_kafka": "true",
+                "Kubernetes_Volume_Type_postgres-storage": "ExistingStorageClass",
+                "Kubernetes_Volume_Existing_Storage_Class_Name_postgres-storage": "stress-storage"
+            }
+            """;
+        var fileSystem = new MockFileSystem();
+        var parametersFile = new FileInfo("parameters.json");
+        fileSystem.AddFile(parametersFile.FullName, new MockFileData(parameterJson));
+        using var mock = AutoMock.GetLoose(builder => builder.RegisterInstance(fileSystem).As<IFileSystem>());
 
-        var customerEnvironment = new CustomerEnvironment() { Name = name, Id = 10, Version = 3, UniversalState = UniversalState.Created, Status = DeploymentStatus.DeploymentFailed };
+        string targetName = target.ToString();
+        var customerEnvironment = new CustomerEnvironment()
+        {
+            Name = name, Id = 10, Version = 3, UniversalState = UniversalState.Created,
+            Status = DeploymentStatus.DeploymentFailed,
+            DeploymentTarget = changesTarget ? "OpenShiftRemoteTarget" : targetName
+        };
         var deploymentPackage = new DeploymentPackage() { Name = deploymentPackageName, Id = 5 };
+        var updatedEnvironment = new CustomerEnvironment()
+        {
+            Name = name, Id = 10, Version = 3, UniversalState = UniversalState.Created,
+            Status = DeploymentStatus.NotDeployed, DeploymentTarget = targetName
+        };
+        var operations = new List<string>();
         var cPSoftwareLicense = new CPSoftwareLicense() { Name = licenseName, Id = 1234 };
         string[] licenseNames = [licenseName];
         List<CPSoftwareLicense> licenses = [cPSoftwareLicense];
 
         var newEnvironmentUtilitiesMock = mock.Mock<IEnvironmentUtilities>();
+        newEnvironmentUtilitiesMock.Setup(x => x.GetDeploymentTargetValue(target)).Returns(targetName);
 
         var customerPortalClientMock = mock.Mock<ICustomerPortalClient>();
         customerPortalClientMock
@@ -186,8 +213,31 @@ public class NewEnvironmentHandlerTests
             .Returns(Task.FromResult(customerEnvironment));
         customerEnvironmentServicesMock
             .Setup(x => x.UpdateEnvironment(customerEnvironment))
-            .Returns(Task.FromResult(customerEnvironment));
+            .Callback<CustomerEnvironment>(environment =>
+            {
+                Assert.Null(environment.Parameters);
+                Assert.Equal(targetName, environment.DeploymentTarget);
+                operations.Add("save target");
+            })
+            .ReturnsAsync(customerEnvironment);
+        customerEnvironmentServicesMock
+            .Setup(x => x.UpdateDeploymentPackage(customerEnvironment, deploymentPackage, It.IsAny<long[]>()))
+            .Callback(() => operations.Add("switch package"))
+            .ReturnsAsync(updatedEnvironment);
+        customerEnvironmentServicesMock
+            .Setup(x => x.UpdateEnvironment(updatedEnvironment))
+            .Callback<CustomerEnvironment>(environment =>
+            {
+                Assert.Equal(parameterJson, environment.Parameters);
+                Assert.Equal(description, environment.Description);
+                operations.Add("merge parameters");
+            })
+            .ReturnsAsync(updatedEnvironment);
 
+        mock.Mock<IEnvironmentDeploymentHandler>()
+            .Setup(x => x.Handle(interactive, updatedEnvironment, target, outputDir, minutesTimeoutMainTask, minutesTimeoutToGetSomeMBMsg))
+            .Callback(() => operations.Add("deploy"))
+            .Returns(Task.CompletedTask);
 
         var licenseServiceMock = mock.Mock<ILicenseServices>();
         licenseServiceMock
@@ -196,7 +246,7 @@ public class NewEnvironmentHandlerTests
 
         // Act
         var newEnvironmentHandler = mock.Create<NewEnvironmentHandler>();
-        await newEnvironmentHandler.Run(name, parameters, environmentType, siteName, licenseNames, deploymentPackageName, target, outputDir, replaceTokens, interactive,
+        await newEnvironmentHandler.Run(name, parametersFile, environmentType, siteName, licenseNames, deploymentPackageName, target, outputDir, replaceTokens, interactive,
             customerInfrastructureName: "infrastructure Name", description, terminateOtherVersions, isInfrastructureAgent, minutesTimeoutMainTask, minutesTimeoutToGetSomeMBMsg,
             terminateOtherVersionsRemove, terminateOtherVersionsRemoveVolumes);
 
@@ -204,7 +254,10 @@ public class NewEnvironmentHandlerTests
         newEnvironmentUtilitiesMock.Verify(x => x.CheckEnvironmentConnection(It.IsAny<CustomerEnvironment>()), Times.Once);
         customerEnvironmentServicesMock.Verify(x => x.GetCustomerEnvironment(customerEnvironment.Name), Times.Once);
         customerEnvironmentServicesMock.Verify(x => x.CreateEnvironment(customerEnvironment), Times.Once);
-        customerEnvironmentServicesMock.Verify(x => x.UpdateEnvironment(customerEnvironment), Times.Once);
+        string[] expectedOperations = changesTarget
+            ? ["save target", "switch package", "merge parameters", "deploy"]
+            : ["switch package", "merge parameters", "deploy"];
+        Assert.Equal(expectedOperations, operations);
 
         customerPortalClientMock.Verify(x => x.GetObjectByName<DeploymentPackage>(deploymentPackage.Name, 0), Times.Once);
         licenseServiceMock.Verify(x => x.GetLicensesByUniqueName(licenseNames), Times.Once);
@@ -365,6 +418,9 @@ public class NewEnvironmentHandlerTests
             .ReturnsAsync(customerEnvironment);
         customerEnvironmentServicesMock
             .Setup(x => x.UpdateEnvironment(customerEnvironment))
+            .ReturnsAsync(customerEnvironment);
+        customerEnvironmentServicesMock
+            .Setup(x => x.UpdateDeploymentPackage(customerEnvironment, deploymentPackage, It.IsAny<long[]>()))
             .ReturnsAsync(customerEnvironment);
 
         mock.Mock<IEnvironmentUtilities>()

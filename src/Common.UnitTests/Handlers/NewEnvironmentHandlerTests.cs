@@ -292,8 +292,7 @@ public class NewEnvironmentHandlerTests
             mockFilesystem.Object,
             mockUtils.Object,
             mockEnvDeploymentHandler.Object,
-            new CustomerEnvironmentServices(mockClient.Object, mockSession.Object, mockUtils.Object, mockEnvDeploymentHandler.Object,
-                Mock.Of<IDeploymentProgressTrackerFactory>()),
+            new CustomerEnvironmentServices(mockClient.Object, mockSession.Object, mockUtils.Object, mockEnvDeploymentHandler.Object),
             mockLicenseServices.Object
         );
 

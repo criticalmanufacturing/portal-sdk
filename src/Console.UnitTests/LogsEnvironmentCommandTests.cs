@@ -96,21 +96,6 @@ public class LogsEnvironmentCommandTests
     }
 
     [Fact]
-    public void WriteTable_ShowsEveryRepeatedDataFieldInOrder()
-    {
-        string[] lines = WriteTable("""{ "termination": [ { "StepId": "Post", "Data": "First", "Data": "Second" } ] }""");
-
-        Assert.Equal(
-            [
-                "Termination logs:",
-                "LogLevel | StepId | Data",
-                "INFO     | Post   | First",
-                "         |        | Second"
-            ],
-            lines);
-    }
-
-    [Fact]
     public void WriteTable_ShowsMissingAndEmptyLogsAndFieldsAsADash()
     {
         // Act

@@ -4,7 +4,6 @@ using Cmf.CustomerPortal.Sdk.Common.Handlers;
 using Cmf.CustomerPortal.Sdk.Common.Services;
 using Moq;
 using System.IO.Abstractions.TestingHelpers;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Common.UnitTests.Handlers;
@@ -80,176 +79,20 @@ public class GetEnvironmentLogsHandlerTests
         _customerPortalClientMock.Verify(c => c.GetCustomerEnvironmentDeploymentLogs(It.IsAny<long>()), Times.Never);
     }
 
-    [Theory]
-    [InlineData("""Running --token=\"test secret\" --force\nToken: eyJtest.payload.signature""", "Running --token=\"[REDACTED]\" --force\nToken: [REDACTED]")]
-    [InlineData("""Running --token\tfake-token --force""", "Running --token\t[REDACTED] --force")]
-    [InlineData("""Running --token=fake\u002Btoken --force""", "Running --token=[REDACTED] --force")]
-    public async Task Run_WithTermination_RedactsTokensAndPreservesStructuredLogs(string encodedLog, string expectedLog)
-    {
-        string logs = $$"""[{"StepId":"Post","Data":"{{encodedLog}}","Count":1,"Enabled":true,"Details":null}]""";
-        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(logs);
-
-        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
-
-        JsonNode entry = Assert.Single(result["termination"]!.AsArray())!;
-        Assert.Equal("Post", entry["StepId"]!.GetValue<string>());
-        Assert.Equal(expectedLog, entry["Data"]!.GetValue<string>());
-        Assert.Equal(1, entry["Count"]!.GetValue<int>());
-        Assert.True(entry["Enabled"]!.GetValue<bool>());
-        Assert.Null(entry["Details"]);
-    }
-
     [Fact]
-    public async Task Run_WithDuplicateFields_PreservesAndRedactsEveryValueInJsonOutput()
-    {
-        const string logs = """[{"Data":"run --token=\\\"fake-token\\\" --force","Data":"run --token\tother-token --force"}]""";
-        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(logs);
-
-        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
-
-        using JsonDocument exported = JsonDocument.Parse(result.ToJsonString());
-        var properties = exported.RootElement.GetProperty("termination")[0].EnumerateObject().ToArray();
-        Assert.Equal(["Data", "Data"], properties.Select(property => property.Name));
-        Assert.Equal(["""run --token=\"[REDACTED]\" --force""", "run --token\t[REDACTED] --force"],
-            properties.Select(property => property.Value.GetString()));
-    }
-
-    [Theory]
-    [InlineData("""{"Data":"run --token\tfake-token""")]
-    [InlineData("""  [{"Data":"run --token\u0009fake-token""")]
-    [InlineData("  \"run --token\\tfake-token")]
-    public async Task Run_WithTruncatedJson_DoesNotReturnTheRawDiagnostic(string truncatedLog)
-    {
-        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(truncatedLog);
-
-        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
-
-        Assert.Equal("Diagnostic omitted because it could not be formatted safely.", result["termination"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public async Task Run_WithStructuredCredentials_MasksOpaqueValuesAndPreservesOtherFields()
-    {
-        const string log = """
-            [{"Data":{"ACCESS_TOKEN":"opaque-first","access_token":"opaque-second",
-            "nested":{"client-secret":{"value":"opaque-third"},"refresh_token":null},"token_type":"Bearer","count":1}}]
-            """;
-        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(log);
-
-        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
-
-        JsonNode data = result["termination"]![0]!["Data"]!;
-        Assert.Equal("[REDACTED]", data["ACCESS_TOKEN"]!.GetValue<string>());
-        Assert.Equal("[REDACTED]", data["access_token"]!.GetValue<string>());
-        Assert.Equal("[REDACTED]", data["nested"]!["client-secret"]!.GetValue<string>());
-        Assert.Null(data["nested"]!["refresh_token"]);
-        Assert.Equal("Bearer", data["token_type"]!.GetValue<string>());
-        Assert.Equal(1, data["count"]!.GetValue<int>());
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Run_WithJsonSerializedInsideData_RedactsCredentialsAndKeepsDataAsText(bool doubleEncoded)
-    {
-        const string embedded = """[{"access_token":"opaque-secret","status":"complete"}]""";
-        string value = doubleEncoded ? JsonSerializer.Serialize(embedded) : embedded;
-        string log = JsonSerializer.Serialize(new[] { new { Data = value } });
-        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(log);
-
-        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
-
-        string data = result["termination"]![0]!["Data"]!.GetValue<string>();
-        if (doubleEncoded)
-        {
-            data = JsonSerializer.Deserialize<string>(data)!;
-        }
-
-        JsonNode entry = Assert.Single(JsonNode.Parse(data)!.AsArray())!;
-        Assert.Equal("[REDACTED]", entry["access_token"]!.GetValue<string>());
-        Assert.Equal("complete", entry["status"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public async Task Run_WithDeeplyEncodedJson_OmitsInnerTextInsteadOfReturningCredentials()
-    {
-        string data = """{"access_token":"opaque-secret"}""";
-        for (int level = 0; level < 10; level++)
-        {
-            data = JsonSerializer.Serialize(data);
-        }
-        string log = JsonSerializer.Serialize(new[] { new { Data = data } });
-        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(log);
-
-        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
-
-        string output = result.ToJsonString();
-        Assert.Contains("Diagnostic omitted because it could not be formatted safely.", output);
-        Assert.DoesNotContain("opaque-secret", output);
-    }
-
-    [Theory]
-    [InlineData("plain text log", "plain text log")]
-    [InlineData("[INFO] plain text log --token=opaque-secret", "[INFO] plain text log --token=[REDACTED]")]
-    [InlineData("[envmanager] plain text log --token=opaque-secret", "[envmanager] plain text log --token=[REDACTED]")]
-    [InlineData("[2026-12-10T16:16:00Z] plain text log", "[2026-12-10T16:16:00Z] plain text log")]
-    [InlineData("[INFO][envmanager] starting", "[INFO][envmanager] starting")]
-    [InlineData("[2026-12-10 16:16:00,123] starting", "[2026-12-10 16:16:00,123] starting")]
-    [InlineData("[0/3]: a limpar recursos", "[0/3]: a limpar recursos")]
-    [InlineData("""{"access_token":"fake-token"} cleanup complete""", """{"access_token":"[REDACTED]"} cleanup complete""")]
-    [InlineData("""prefix {"Data":"run --token\tfake-token""", "prefix Diagnostic omitted because it could not be formatted safely.")]
-    [InlineData("""[envmanager] API response {"access_token":"fake-token"} done""", """[envmanager] API response {"access_token":"[REDACTED]"} done""")]
-    [InlineData("""ação {"access_token":"first-secret"} até [{"client_secret":"second-secret"}] fim""", """ação {"access_token":"[REDACTED]"} até [{"client_secret":"[REDACTED]"}] fim""")]
-    [InlineData("""logs {placeholder} [retry] done""", """logs {placeholder} [retry] done""")]
-    [InlineData("""run --token='{"value":"fake-token"}' --force""", "run --token='[REDACTED]' --force")]
-    [InlineData("""run --token="{\"value\":\"fake-token\"}" --force""", """run --token="[REDACTED]" --force""")]
-    [InlineData("""run --token=\"{\\\"value\\\":\\\"fake-token\\\"}\" --force""", """run --token=\"[REDACTED]\" --force""")]
-    [InlineData("""before {"stage":"setup"} run --token='{"value":"fake-token"}' after {"access_token":"other-secret"}""",
-        """before {"stage":"setup"} run --token='[REDACTED]' after {"access_token":"[REDACTED]"}""")]
-    public async Task Run_KeepsLogsThatAreNotJsonAsStringsAndMissingLogsAsNull(string log, string expectedLog)
+    public async Task Run_KeepsLogsThatAreNotJsonAsStringsAndMissingLogsAsNull()
     {
         // Arrange
-        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentDeploymentLogs(EnvironmentId)).ReturnsAsync(log);
+        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentDeploymentLogs(EnvironmentId)).ReturnsAsync("plain text log");
         _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync((string)null!);
 
         // Act
         JsonObject logs = await _handler.Run("env", null, EnvironmentLogType.All);
 
         // Assert
-        Assert.Equal(expectedLog, logs["installation"]!.GetValue<string>());
+        Assert.Equal("plain text log", logs["installation"]!.GetValue<string>());
         Assert.True(logs.ContainsKey("termination"));
         Assert.Null(logs["termination"]);
-    }
-
-    [Fact]
-    public async Task Run_WithPrefixedJsonInsideAStoredDataField_PreservesThePrefixAndRedactsTheFragment()
-    {
-        const string data = """[INFO][envmanager] API response {"access_token":"fake-token"} continued""";
-        string log = JsonSerializer.Serialize(new[] { new { Data = data } });
-        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId)).ReturnsAsync(log);
-
-        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
-
-        Assert.Equal("""[INFO][envmanager] API response {"access_token":"[REDACTED]"} continued""",
-            result["termination"]![0]!["Data"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public async Task Run_WithPrefixedEncodedJson_RedactsTheFragmentAndPreservesTheSuffix()
-    {
-        const string prefix = "[envmanager] response ";
-        const string suffix = " complete";
-        string encoded = JsonSerializer.Serialize("""{"access_token":"fake-token"}""");
-        _customerPortalClientMock.Setup(c => c.GetCustomerEnvironmentTerminationLogs(EnvironmentId))
-            .ReturnsAsync(prefix + encoded + suffix);
-
-        JsonObject result = await _handler.Run("env", 3, EnvironmentLogType.Termination);
-
-        string log = result["termination"]!.GetValue<string>();
-        Assert.StartsWith(prefix, log);
-        Assert.EndsWith(suffix, log);
-        string fragment = JsonSerializer.Deserialize<string>(log[prefix.Length..^suffix.Length])!;
-        Assert.Equal("""{"access_token":"[REDACTED]"}""", fragment);
     }
 
     [Fact]

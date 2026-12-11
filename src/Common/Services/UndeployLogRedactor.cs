@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 
 namespace Cmf.CustomerPortal.Sdk.Common.Services;
 
-internal static partial class DeploymentLogRedactor
+internal static partial class UndeployLogRedactor
 {
     private const string UnformattableDiagnostic = "Diagnostic omitted because it could not be formatted safely.";
     private const string RedactedValue = "[REDACTED]";
@@ -56,7 +56,7 @@ internal static partial class DeploymentLogRedactor
         return JsonWebToken().Replace(redactedOptions, RedactedValue);
     }
 
-    public static JsonNode? ParseStoredLog(string? log)
+    private static JsonNode? ParseStoredLog(string? log)
     {
         if (string.IsNullOrWhiteSpace(log))
         {

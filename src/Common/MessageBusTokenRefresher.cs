@@ -1,4 +1,3 @@
-using Cmf.CustomerPortal.Sdk.Common.Services;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,11 +21,13 @@ internal sealed record MessageBusTokens(string SecurityToken, string DataGroupsT
 /// <param name="fetchTokens">Fetches new tokens from the portal.</param>
 /// <param name="applyTokens">Applies the new tokens to the transport.</param>
 /// <param name="timeProvider">Clock used to throttle refreshes; defaults to <see cref="TimeProvider.System"/>.</param>
+/// <param name="formatDiagnostic">Optional formatter for refresh diagnostics.</param>
 internal sealed class MessageBusTokenRefresher(
     ISession session,
     Func<Task<MessageBusTokens>> fetchTokens,
     Action<MessageBusTokens> applyTokens,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    Func<string, string>? formatDiagnostic = null)
 {
     /// <summary>Minimum time between refresh attempts, so continuous reconnect failures don't flood the portal.</summary>
     internal static readonly TimeSpan MinRefreshInterval = TimeSpan.FromSeconds(30);
@@ -78,7 +79,8 @@ internal sealed class MessageBusTokenRefresher(
         }
         catch (Exception ex)
         {
-            _session.LogDebug($"Failed to refresh the MessageBus security token, it will be retried on the next rejection: {DeploymentLogRedactor.FormatStoredLog(ex.Message)}");
+            string message = formatDiagnostic?.Invoke(ex.Message) ?? ex.Message;
+            _session.LogDebug($"Failed to refresh the MessageBus security token, it will be retried on the next rejection: {message}");
         }
         finally
         {

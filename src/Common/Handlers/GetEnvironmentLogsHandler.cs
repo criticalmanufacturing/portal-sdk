@@ -3,6 +3,7 @@ using Cmf.CustomerPortal.Sdk.Common.Extensions;
 using Cmf.CustomerPortal.Sdk.Common.Services;
 using System;
 using System.IO.Abstractions;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
@@ -50,13 +51,13 @@ public class GetEnvironmentLogsHandler(
         if (logType is EnvironmentLogType.All or EnvironmentLogType.Installation)
         {
             Session.LogDebug($"Getting the installation logs of customer environment {name} {environment.DescribeVersion()}");
-            logs[InstallationKey] = DeploymentLogRedactor.ParseStoredLog(await customerPortalClient.GetCustomerEnvironmentDeploymentLogs(environment.Id));
+            logs[InstallationKey] = ParseLogs(await customerPortalClient.GetCustomerEnvironmentDeploymentLogs(environment.Id));
         }
 
         if (logType is EnvironmentLogType.All or EnvironmentLogType.Termination)
         {
             Session.LogDebug($"Getting the termination logs of customer environment {name} {environment.DescribeVersion()}");
-            logs[TerminationKey] = DeploymentLogRedactor.ParseStoredLog(await customerPortalClient.GetCustomerEnvironmentTerminationLogs(environment.Id));
+            logs[TerminationKey] = ParseLogs(await customerPortalClient.GetCustomerEnvironmentTerminationLogs(environment.Id));
         }
 
         return logs;
@@ -101,5 +102,22 @@ public class GetEnvironmentLogsHandler(
         Session.LogInformation(string.Format(Resources.LogsWrittenMessage, path));
 
         return path;
+    }
+
+    private static JsonNode? ParseLogs(string? logs)
+    {
+        if (string.IsNullOrWhiteSpace(logs))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonNode.Parse(logs);
+        }
+        catch (JsonException)
+        {
+            return JsonValue.Create(logs);
+        }
     }
 }

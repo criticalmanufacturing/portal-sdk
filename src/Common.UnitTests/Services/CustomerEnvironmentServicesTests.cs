@@ -27,8 +27,7 @@ public class CustomerEnvironmentServicesTests
             _customerPortalClientMock.Object,
             _sessionMock.Object,
             _environmentUtilitiesMock.Object,
-            _environmentDeploymentHandlerMock.Object,
-            new DeploymentProgressTrackerFactory(_sessionMock.Object));
+            _environmentDeploymentHandlerMock.Object);
     }
 
     [Fact]
@@ -200,7 +199,7 @@ public class CustomerEnvironmentServicesTests
         var tokenRefresher = new MessageBusTokenRefresher(_sessionMock.Object, () => Task.FromResult(new MessageBusTokens("", "")), _ => { });
         _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).Returns(async () =>
         {
-            Task connecting = client.ConnectMessageBusAsync(messageBus, tokenRefresher, TimeSpan.FromMilliseconds(50));
+            Task connecting = client.ConnectMessageBusAsync(messageBus, tokenRefresher, TimeSpan.FromMilliseconds(50), forUndeploy: true);
             messageBus.OnException("""{"Data":"Test connection error --token\tfake\u002Btoken"}""");
             await connecting;
             return new MessageBusTransportAdapter(messageBus);
@@ -282,10 +281,10 @@ public class CustomerEnvironmentServicesTests
             .ReturnsAsync(logs);
 
         // Act
-        var exception = await Assert.ThrowsAsync<Exception>(() => _services.TerminateOtherVersions(currentVersion, false, false, false));
+        var exception = await Assert.ThrowsAsync<Exception>(() => _services.TerminateOtherVersions(currentVersion, false, false, true));
 
         // Assert
-        Assert.Equal("Stopping deploy process because termination of other environment versions failed. Environment Ids of failed terminations: 20.", exception.Message);
+        Assert.Equal("Stopping undeploy process because termination of other environment versions failed. Environment Ids of failed terminations: 20.", exception.Message);
         _sessionMock.Verify(s => s.LogError($"\nCustomer Environment env version 2 (Id 20) did not terminate successfully. Termination logs:\n {expectedLogs}\n"), Times.Once);
         _customerPortalClientMock.Verify(c => c.GetCustomerEnvironmentTerminationLogs(10), Times.Never);
     }

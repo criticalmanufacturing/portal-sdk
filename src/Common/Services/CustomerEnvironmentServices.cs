@@ -21,8 +21,7 @@ internal class CustomerEnvironmentServices(
     ICustomerPortalClient customerPortalClient,
     ISession session,
     IEnvironmentUtilities newEnvironmentUtilities,
-    IEnvironmentDeploymentHandler environmentDeploymentHandler,
-    IDeploymentProgressTrackerFactory deploymentProgressTrackerFactory) : ICustomerEnvironmentServices
+    IEnvironmentDeploymentHandler environmentDeploymentHandler) : ICustomerEnvironmentServices
 {
     public async Task<CustomerEnvironment> GetCustomerEnvironment(string name)
     {
@@ -262,14 +261,18 @@ internal class CustomerEnvironmentServices(
 
                 foreach (CustomerEnvironment ce in customerEnvironmentsToTerminate.Where(ce => ceTerminationFailedIds.Contains(ce.Id)))
                 {
-                    string logs;
+                    string? logs;
                     try
                     {
-                        logs = DeploymentLogRedactor.FormatStoredLog(await customerPortalClient.GetCustomerEnvironmentTerminationLogs(ce.Id));
+                        logs = await customerPortalClient.GetCustomerEnvironmentTerminationLogs(ce.Id);
+                        if (undeploy)
+                        {
+                            logs = UndeployLogRedactor.FormatStoredLog(logs);
+                        }
                     }
-                    catch (Exception logError)
+                    catch (Exception logError) when (undeploy)
                     {
-                        session.LogError($"Could not retrieve termination logs for Customer Environment {ce.Name} {ce.DescribeVersion()}: {DeploymentLogRedactor.FormatStoredLog(logError.Message)}");
+                        session.LogError($"Could not retrieve termination logs for Customer Environment {ce.Name} {ce.DescribeVersion()}: {UndeployLogRedactor.FormatStoredLog(logError.Message)}");
                         continue;
                     }
 
@@ -292,16 +295,18 @@ internal class CustomerEnvironmentServices(
         var subject = $"CUSTOMERPORTAL.DEPLOYMENT.{environment.Id}";
         try
         {
-            var messageBus = await customerPortalClient.GetMessageBusTransport();
-            IDeploymentProgressTracker? progressTracker = deploymentProgressTrackerFactory.CreateEnvironmentDeploymentTracker();
-            OnMbMessageCallback callback = (topic, message) => Volatile.Read(ref progressTracker)?.ProcessDeploymentMessage(topic, message);
+            var messageBus = customerPortalClient is IUndeployMessageBusClient undeployClient
+                ? await undeployClient.GetUndeployMessageBusTransport()
+                : await customerPortalClient.GetMessageBusTransport();
+            UndeployLogStream? logStream = new(session);
+            OnMbMessageCallback callback = (_, message) => Volatile.Read(ref logStream)?.Write(message);
 
             session.LogInformation($"Showing live undeploy logs for customer environment {environment.Name} {environment.DescribeVersion()}...");
             session.LogDebug($"Subscribing messagebus subject {subject}");
             messageBus.Subscribe(subject, callback);
             return () =>
             {
-                Volatile.Write(ref progressTracker, null);
+                Volatile.Write(ref logStream, null);
                 if (messageBus is IUnsubscribableMessageBusTransport unsubscribable)
                 {
                     try
@@ -310,14 +315,14 @@ internal class CustomerEnvironmentServices(
                     }
                     catch (Exception ex)
                     {
-                        session.LogDebug($"Could not unsubscribe from MessageBus subject {subject}: {DeploymentLogRedactor.FormatStoredLog(ex.Message)}");
+                        session.LogDebug($"Could not unsubscribe from MessageBus subject {subject}: {UndeployLogRedactor.FormatStoredLog(ex.Message)}");
                     }
                 }
             };
         }
         catch (Exception ex)
         {
-            session.LogInformation($"Live undeploy logs are unavailable for customer environment {environment.Name} {environment.DescribeVersion()}: {DeploymentLogRedactor.FormatStoredLog(ex.Message)}");
+            session.LogInformation($"Live undeploy logs are unavailable for customer environment {environment.Name} {environment.DescribeVersion()}: {UndeployLogRedactor.FormatStoredLog(ex.Message)}");
             return null;
         }
     }

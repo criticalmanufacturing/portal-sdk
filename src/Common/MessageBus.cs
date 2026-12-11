@@ -42,19 +42,30 @@ public class MessageBusTransportAdapter(Transport transport) : IUnsubscribableMe
     }
 }
 
-public partial class CustomerPortalClient
+internal interface IUndeployMessageBusClient
+{
+    Task<IMessageBusTransport> GetUndeployMessageBusTransport();
+}
+
+public partial class CustomerPortalClient : IUndeployMessageBusClient
 {
     private readonly SemaphoreSlim _transportLock = new(1, 1);
     private const string jwtTenantNameKey = "tenantName";
 
     private IMessageBusTransport? _transport;
+    private IMessageBusTransport? _undeployTransport;
 
+    public Task<IMessageBusTransport> GetMessageBusTransport() => GetMessageBusTransport(forUndeploy: false);
 
-    public async Task<IMessageBusTransport> GetMessageBusTransport()
+    Task<IMessageBusTransport> IUndeployMessageBusClient.GetUndeployMessageBusTransport() =>
+        GetMessageBusTransport(forUndeploy: true);
+
+    private async Task<IMessageBusTransport> GetMessageBusTransport(bool forUndeploy)
     {
-        if (_transport != null)
+        var cachedTransport = forUndeploy ? _undeployTransport : _transport;
+        if (cachedTransport != null)
         {
-            return _transport;
+            return cachedTransport;
         }
 
         if (!await _transportLock.WaitAsync(TimeSpan.FromSeconds(30)))
@@ -64,9 +75,10 @@ public partial class CustomerPortalClient
 
         try
         {
-            if (_transport != null)
+            cachedTransport = forUndeploy ? _undeployTransport : _transport;
+            if (cachedTransport != null)
             {
-                return _transport;
+                return cachedTransport;
             }
 
             session.LogDebug($"Configuring message bus...");
@@ -94,24 +106,32 @@ public partial class CustomerPortalClient
             {
                 messageBus.SetSecurityToken(tokens.SecurityToken);
                 messageBus.SetDataGroupToken(tokens.DataGroupsToken);
-            });
+            }, formatDiagnostic: forUndeploy ? UndeployLogRedactor.FormatStoredLog : null);
 
-            await ConnectMessageBusAsync(messageBus, tokenRefresher, TimeSpan.FromSeconds(15));
-            _transport = new MessageBusTransportAdapter(messageBus);
+            await ConnectMessageBusAsync(messageBus, tokenRefresher, TimeSpan.FromSeconds(15), forUndeploy);
+            var adapter = new MessageBusTransportAdapter(messageBus);
+            if (forUndeploy)
+            {
+                _undeployTransport = adapter;
+            }
+            else
+            {
+                _transport = adapter;
+            }
+            return adapter;
         }
         finally
         {
             _transportLock.Release();
         }
 
-        return _transport;
     }
 
-    internal async Task ConnectMessageBusAsync(Transport messageBus, MessageBusTokenRefresher tokenRefresher, TimeSpan timeout)
+    internal async Task ConnectMessageBusAsync(Transport messageBus, MessageBusTokenRefresher tokenRefresher, TimeSpan timeout, bool forUndeploy)
     {
         var connection = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Connection.ConnectHandler onConnected = () => connection.TrySetResult();
-        void LogDiagnostic(string message) => session.LogDebug(DeploymentLogRedactor.FormatStoredLog(message));
+        void LogDiagnostic(string message) => session.LogDebug(forUndeploy ? UndeployLogRedactor.FormatStoredLog(message) : message);
 
         messageBus.Connected += onConnected;
         messageBus.Connected += () => session.LogDebug("Message Bus Connect!");
@@ -119,8 +139,15 @@ public partial class CustomerPortalClient
         messageBus.InformationMessage += LogDiagnostic;
         messageBus.Exception += message =>
         {
-            // The transport reconnects automatically. The caller reports terminal operation errors.
-            LogDiagnostic(message);
+            if (forUndeploy)
+            {
+                // Live logs are optional during undeploy. The caller reports terminal operation errors.
+                LogDiagnostic(message);
+            }
+            else
+            {
+                session.LogError(new Exception(message));
+            }
             tokenRefresher.OnTransportException(message);
         };
 
@@ -134,10 +161,15 @@ public partial class CustomerPortalClient
 
             if (!messageBus.IsConnected)
             {
-                throw new TimeoutException("Timed out waiting for client to connect to MessageBus");
+                var error = new TimeoutException("Timed out waiting for client to connect to MessageBus");
+                if (!forUndeploy)
+                {
+                    session.LogError(error);
+                }
+                throw error;
             }
         }
-        catch
+        catch when (forUndeploy)
         {
             messageBus.Stop();
             throw;

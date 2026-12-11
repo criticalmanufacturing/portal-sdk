@@ -63,8 +63,8 @@ public interface ICustomerEnvironmentServices
     /// <param name="customerEnvironment">Customer Environment to update.</param>
     /// <param name="deploymentPackage">Deployment Package to set as the Customer Environment's root Deployment Package.</param>
     /// <param name="softwareLicensesIds">Array of license ids required by the <paramref name="deploymentPackage"/>.</param>
-    /// <returns></returns>
-    Task UpdateDeploymentPackage(CustomerEnvironment customerEnvironment, DeploymentPackage deploymentPackage, long[] softwareLicensesIds);
+    /// <returns>The environment with the updated package.</returns>
+    Task<CustomerEnvironment> UpdateDeploymentPackage(CustomerEnvironment customerEnvironment, DeploymentPackage deploymentPackage, long[] softwareLicensesIds);
 
     /// <summary>
     /// Terminates other versions of the <paramref name="customerEnvironment"/>.

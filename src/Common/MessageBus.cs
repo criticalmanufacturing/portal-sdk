@@ -42,8 +42,16 @@ public class MessageBusTransportAdapter(Transport transport) : IUnsubscribableMe
     }
 }
 
+/// <summary>
+/// Provides a MessageBus transport for optional live undeploy logs.
+/// </summary>
 internal interface IUndeployMessageBusClient
 {
+    /// <summary>
+    /// Gets the transport configured to redact diagnostics and report connection failures at debug level.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the wait for transport setup.</param>
+    /// <returns>The connected MessageBus transport.</returns>
     Task<IMessageBusTransport> GetUndeployMessageBusTransport(CancellationToken cancellationToken);
 }
 
@@ -55,11 +63,22 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
     private IMessageBusTransport? _transport;
     private IMessageBusTransport? _undeployTransport;
 
+    /// <summary>
+    /// Gets the standard MessageBus transport for the client.
+    /// </summary>
+    /// <returns>The connected MessageBus transport.</returns>
     public Task<IMessageBusTransport> GetMessageBusTransport() => GetMessageBusTransport(forUndeploy: false);
 
+    /// <inheritdoc/>
     Task<IMessageBusTransport> IUndeployMessageBusClient.GetUndeployMessageBusTransport(CancellationToken cancellationToken) =>
         GetMessageBusTransport(forUndeploy: true, cancellationToken);
 
+    /// <summary>
+    /// Reuses or connects the transport for the requested diagnostic mode.
+    /// </summary>
+    /// <param name="forUndeploy">Selects the transport that redacts diagnostics for undeploy.</param>
+    /// <param name="cancellationToken">Cancels the wait for transport setup.</param>
+    /// <returns>The connected MessageBus transport for the requested mode.</returns>
     private async Task<IMessageBusTransport> GetMessageBusTransport(bool forUndeploy, CancellationToken cancellationToken = default)
     {
         var cachedTransport = forUndeploy ? _undeployTransport : _transport;
@@ -128,6 +147,17 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
 
     }
 
+    /// <summary>
+    /// Registers transport diagnostics and token refresh, then starts the MessageBus connection.
+    /// </summary>
+    /// <param name="messageBus">The transport to start.</param>
+    /// <param name="tokenRefresher">Refreshes credentials when the transport rejects its token.</param>
+    /// <param name="timeout">The maximum time to wait for the connection.</param>
+    /// <param name="forUndeploy">Redacts diagnostics and reports transport exceptions at debug level.</param>
+    /// <param name="cancellationToken">Cancels the wait for the connection.</param>
+    /// <returns>A task that completes once the transport is connected.</returns>
+    /// <exception cref="TimeoutException">The transport did not connect within <paramref name="timeout"/>.</exception>
+    /// <exception cref="OperationCanceledException">The connection wait was canceled.</exception>
     internal async Task ConnectMessageBusAsync(
         Transport messageBus, MessageBusTokenRefresher tokenRefresher, TimeSpan timeout,
         bool forUndeploy, CancellationToken cancellationToken = default)

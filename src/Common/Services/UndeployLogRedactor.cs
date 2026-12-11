@@ -8,6 +8,9 @@ using System.Text.RegularExpressions;
 
 namespace Cmf.CustomerPortal.Sdk.Common.Services;
 
+/// <summary>
+/// Masks credentials in live and stored undeploy diagnostics.
+/// </summary>
 internal static partial class UndeployLogRedactor
 {
     private const string UnformattableDiagnostic = "Diagnostic omitted because it could not be formatted safely.";
@@ -21,6 +24,8 @@ internal static partial class UndeployLogRedactor
         "password", "clientsecret", "apikey", "accesskey", "secretaccesskey", "secretkey"
     };
 
+    /// <summary>Matches a token option and its full argument, including a quoted value.</summary>
+    /// <returns>The pattern for token options in log text.</returns>
     [GeneratedRegex("""
         (?ix)
         (?<prefix> (?<![\w-]) --token (?: [ \t]* = [ \t]* | (?: [ \t] | \\(?:t|u0009|u0020) )+ ) )
@@ -36,12 +41,18 @@ internal static partial class UndeployLogRedactor
         """)]
     private static partial Regex TokenOption();
 
+    /// <summary>Matches compact JSON Web Tokens in log text.</summary>
+    /// <returns>The pattern for JSON Web Tokens.</returns>
     [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")]
     private static partial Regex JsonWebToken();
 
+    /// <summary>Recognizes bracketed log prefixes so they are not interpreted as JSON arrays.</summary>
+    /// <returns>The pattern for plain-text log prefixes.</returns>
     [GeneratedRegex(@"^(?:\[[A-Za-z0-9][A-Za-z0-9_.:/@+, -]*\][ \t]*)+(?=\s|:|$)")]
     private static partial Regex PlainTextLogPrefix();
 
+    /// <summary>Identifies possible starts of JSON fragments embedded in log text.</summary>
+    /// <returns>The pattern for candidate JSON fragment starts.</returns>
     [GeneratedRegex("""
         (?x)
         \{ (?=\s*(?:"|\}|\z))
@@ -50,12 +61,18 @@ internal static partial class UndeployLogRedactor
         """, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex JsonFragmentStart();
 
+    /// <summary>Masks token arguments and JSON Web Tokens in a plain-text span.</summary>
+    /// <param name="log">The text to redact.</param>
+    /// <returns>The text with detected tokens replaced.</returns>
     private static string Redact(string log)
     {
         string redactedOptions = TokenOption().Replace(log, "${prefix}${quote}[REDACTED]${quote}");
         return JsonWebToken().Replace(redactedOptions, RedactedValue);
     }
 
+    /// <summary>Redacts the diagnostic as JSON when possible and falls back to redacting it as text.</summary>
+    /// <param name="log">The diagnostic to parse and redact.</param>
+    /// <returns>The redacted JSON value or text, or <see langword="null"/> when the input is blank.</returns>
     private static JsonNode? ParseStoredLog(string? log)
     {
         if (string.IsNullOrWhiteSpace(log))
@@ -78,6 +95,9 @@ internal static partial class UndeployLogRedactor
         }
     }
 
+    /// <summary>Formats a diagnostic for display after masking recognized credentials.</summary>
+    /// <param name="log">The JSON or plain-text diagnostic to format.</param>
+    /// <returns>Redacted text or JSON, an empty string for blank input, or a placeholder when safe formatting fails.</returns>
     public static string FormatStoredLog(string? log)
     {
         JsonNode? node = ParseStoredLog(log);
@@ -86,6 +106,9 @@ internal static partial class UndeployLogRedactor
             : node?.ToJsonString() ?? string.Empty;
     }
 
+    /// <summary>Checks whether the first significant character can start a JSON object, string, or array.</summary>
+    /// <param name="log">The text to inspect.</param>
+    /// <returns><see langword="true"/> if the text looks like JSON.</returns>
     private static bool LooksLikeJson(string log)
     {
         ReadOnlySpan<char> content = log.AsSpan().TrimStart();
@@ -97,12 +120,20 @@ internal static partial class UndeployLogRedactor
         return !content.IsEmpty && (content[0] is '{' or '"' || (content[0] == '[' && !PlainTextLogPrefix().IsMatch(content)));
     }
 
+    /// <summary>Parses and redacts a complete JSON document.</summary>
+    /// <param name="log">The JSON document as text.</param>
+    /// <param name="embeddedDepth">The current depth of JSON embedded in string values or log text.</param>
+    /// <returns>A buffer containing the redacted UTF-8 JSON.</returns>
     private static ArrayBufferWriter<byte> RedactJson(string log, int embeddedDepth)
     {
         using JsonDocument document = JsonDocument.Parse(log);
         return RedactJson(document.RootElement, embeddedDepth);
     }
 
+    /// <summary>Serializes a parsed JSON value with recognized credentials masked.</summary>
+    /// <param name="value">The parsed JSON value to redact.</param>
+    /// <param name="embeddedDepth">The current depth of JSON embedded in string values or log text.</param>
+    /// <returns>A buffer containing the redacted UTF-8 JSON.</returns>
     private static ArrayBufferWriter<byte> RedactJson(JsonElement value, int embeddedDepth)
     {
         var buffer = new ArrayBufferWriter<byte>();
@@ -114,6 +145,10 @@ internal static partial class UndeployLogRedactor
         return buffer;
     }
 
+    /// <summary>Redacts a decoded JSON string, including any nested JSON it contains.</summary>
+    /// <param name="text">The decoded string value.</param>
+    /// <param name="embeddedDepth">The current depth of JSON embedded in string values or log text.</param>
+    /// <returns>The redacted string, with a placeholder if nested content cannot be formatted safely.</returns>
     private static string RedactTextValue(string text, int embeddedDepth)
     {
         if (!LooksLikeJson(text))
@@ -140,6 +175,10 @@ internal static partial class UndeployLogRedactor
         }
     }
 
+    /// <summary>Redacts tokens and embedded JSON while preserving surrounding log text.</summary>
+    /// <param name="text">The plain-text diagnostic to redact.</param>
+    /// <param name="embeddedDepth">The current depth of JSON embedded in string values or log text.</param>
+    /// <returns>The redacted text, with unsafe fragments replaced by a placeholder.</returns>
     private static string RedactPlainText(string text, int embeddedDepth)
     {
         StringBuilder? result = null;
@@ -221,6 +260,10 @@ internal static partial class UndeployLogRedactor
         return startsWithJson ? UnformattableDiagnostic : Redact(text);
     }
 
+    /// <summary>Writes a JSON value with credential fields and tokens in string values masked.</summary>
+    /// <param name="writer">The writer that receives the redacted JSON.</param>
+    /// <param name="value">The parsed JSON value to write.</param>
+    /// <param name="embeddedDepth">The current depth of JSON embedded in string values or log text.</param>
     private static void WriteRedactedValue(Utf8JsonWriter writer, JsonElement value, int embeddedDepth)
     {
         switch (value.ValueKind)

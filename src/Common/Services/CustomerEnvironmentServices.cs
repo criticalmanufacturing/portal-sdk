@@ -299,6 +299,12 @@ internal class CustomerEnvironmentServices(
         }
     }
 
+    /// <summary>
+    /// Selects the log source and subscribes using a shared time limit for both steps.
+    /// </summary>
+    /// <param name="environmentName">The environment name to use in diagnostics.</param>
+    /// <param name="versions">The environment versions scheduled for termination.</param>
+    /// <returns>The log stream and its unsubscribe action, or <see langword="null"/> if live logs are unavailable.</returns>
     private async Task<(UndeployLogStream Stream, Action Unsubscribe)?> PrepareUndeployLogs(
         string environmentName, CustomerEnvironmentCollection versions)
     {
@@ -315,6 +321,12 @@ internal class CustomerEnvironmentServices(
         }
     }
 
+    /// <summary>
+    /// Selects the version to follow using deployment status and the version-specific artifact on failed deployments.
+    /// </summary>
+    /// <param name="versions">The environment versions scheduled for termination.</param>
+    /// <param name="cancellationToken">Cancels preparation and the wait for artifact lookups.</param>
+    /// <returns>The selected version, or <see langword="null"/> if an artifact lookup fails or the collection is empty.</returns>
     private async Task<CustomerEnvironment?> SelectUndeployLogVersion(
         CustomerEnvironmentCollection versions, CancellationToken cancellationToken)
     {
@@ -358,6 +370,12 @@ internal class CustomerEnvironmentServices(
         return candidates[0];
     }
 
+    /// <summary>
+    /// Subscribes to the deployment topic for the selected version before termination starts.
+    /// </summary>
+    /// <param name="environment">The version whose deployment topic to follow.</param>
+    /// <param name="cancellationToken">Cancels the wait for the transport and prevents a late subscription.</param>
+    /// <returns>The log stream and its unsubscribe action, or <see langword="null"/> if subscription setup fails.</returns>
     private async Task<(UndeployLogStream Stream, Action Unsubscribe)?> SubscribeToUndeployLogs(
         CustomerEnvironment environment, CancellationToken cancellationToken)
     {

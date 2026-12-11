@@ -7,6 +7,10 @@ using Cmf.MessageBus.Messages;
 
 namespace Cmf.CustomerPortal.Sdk.Common.Services;
 
+/// <summary>
+/// Writes live undeploy logs and tracks terminal events and callbacks that are still writing.
+/// </summary>
+/// <param name="session">The session that receives log lines and diagnostics.</param>
 internal sealed class UndeployLogStream(ISession session)
 {
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -15,6 +19,11 @@ internal sealed class UndeployLogStream(ISession session)
     private int _activeWrites;
     private TaskCompletionSource? _writesDrained;
 
+    /// <summary>
+    /// Waits for a termination event for at most the specified time.
+    /// </summary>
+    /// <param name="timeout">The maximum time to keep listening for a terminal event.</param>
+    /// <returns>A task that completes when a terminal event arrives or the wait expires.</returns>
     public async Task WaitForCompletionAsync(TimeSpan timeout)
     {
         try
@@ -27,6 +36,10 @@ internal sealed class UndeployLogStream(ISession session)
         }
     }
 
+    /// <summary>
+    /// Processes a MessageBus message while the stream accepts new callbacks.
+    /// </summary>
+    /// <param name="message">The message received on the deployment topic.</param>
     public void Write(MbMessage message)
     {
         lock (_writeLock)
@@ -55,6 +68,10 @@ internal sealed class UndeployLogStream(ISession session)
         }
     }
 
+    /// <summary>
+    /// Stops accepting new callbacks and waits for callbacks already writing to the session.
+    /// </summary>
+    /// <returns>A task that completes when the session can drain its pending log messages.</returns>
     public Task CloseAsync()
     {
         lock (_writeLock)
@@ -70,6 +87,10 @@ internal sealed class UndeployLogStream(ISession session)
         }
     }
 
+    /// <summary>
+    /// Reads the message payload, writes redacted log lines, and signals a terminal deployment status.
+    /// </summary>
+    /// <param name="message">The message received on the deployment topic.</param>
     private void WriteMessage(MbMessage message)
     {
         if (string.IsNullOrWhiteSpace(message?.Data))

@@ -21,8 +21,11 @@ internal class CustomerEnvironmentServices(
     ICustomerPortalClient customerPortalClient,
     ISession session,
     IEnvironmentUtilities newEnvironmentUtilities,
-    IEnvironmentDeploymentHandler environmentDeploymentHandler) : ICustomerEnvironmentServices
+    IEnvironmentDeploymentHandler environmentDeploymentHandler,
+    TimeSpan? undeployLogCompletionTimeout = null) : ICustomerEnvironmentServices
 {
+    private static readonly TimeSpan DefaultUndeployLogCompletionTimeout = TimeSpan.FromSeconds(2);
+
     public async Task<CustomerEnvironment> GetCustomerEnvironment(string name)
     {
         CustomerEnvironment environment = null;
@@ -229,14 +232,11 @@ internal class CustomerEnvironmentServices(
             string versionsToTerminate = string.Join(", ", customerEnvironmentsToTerminate.Select(ce => ce.DescribeVersion()));
             session.LogInformation($"Terminating {versionsToTerminate} of customer environment {customerEnvironment.Name}; keeping {customerEnvironment.DescribeVersion()}...");
 
-            Action? unsubscribe = null;
+            (UndeployLogStream Stream, Action Unsubscribe)? subscription = null;
             if (undeploy)
             {
-                var versionToFollow = customerEnvironmentsToTerminate
-                    .OrderBy(ce => ce.Status == DeploymentStatus.NotDeployed)
-                    .ThenByDescending(ce => ce.Version)
-                    .First();
-                unsubscribe = await SubscribeToUndeployLogs(versionToFollow);
+                var versionToFollow = await SelectUndeployLogVersion(customerEnvironmentsToTerminate);
+                subscription = await SubscribeToUndeployLogs(versionToFollow);
             }
 
             List<long> ceTerminationFailedIds;
@@ -244,10 +244,15 @@ internal class CustomerEnvironmentServices(
             {
                 await customerPortalClient.TerminateCustomerEnvironments([.. customerEnvironmentsToTerminate.Select(ce => ce.Id)], terminateOperationAttributes);
                 ceTerminationFailedIds = await environmentDeploymentHandler.WaitForEnvironmentsToBeTerminated(customerEnvironmentsToTerminate);
+                if (subscription is { } activeSubscription)
+                {
+                    await activeSubscription.Stream.WaitForCompletionAsync(
+                        undeployLogCompletionTimeout ?? DefaultUndeployLogCompletionTimeout);
+                }
             }
             finally
             {
-                unsubscribe?.Invoke();
+                subscription?.Unsubscribe();
                 session.LogPendingMessages();
             }
 
@@ -290,7 +295,46 @@ internal class CustomerEnvironmentServices(
         }
     }
 
-    private async Task<Action?> SubscribeToUndeployLogs(CustomerEnvironment environment)
+    private async Task<CustomerEnvironment> SelectUndeployLogVersion(CustomerEnvironmentCollection versions)
+    {
+        var candidates = versions
+            .Where(version => version.Status != DeploymentStatus.NotDeployed)
+            .OrderByDescending(version => version.Version)
+            .ToArray();
+
+        if (candidates.Length < 2)
+        {
+            return candidates.FirstOrDefault() ?? versions.MaxBy(version => version.Version)!;
+        }
+
+        foreach (var candidate in candidates)
+        {
+            if (candidate.Status != DeploymentStatus.DeploymentFailed)
+            {
+                return candidate;
+            }
+
+            try
+            {
+                // Match the exact versioned artifact name looked up by the deployment engine for removal.
+                string artifactName = $"CustomerEnvironment_{candidate.Name}_{candidate.Version}.zip";
+                var attachments = await customerPortalClient.GetAttachmentsForEntity(candidate);
+                if (attachments?.Any(attachment => string.Equals(attachment.Filename, artifactName, StringComparison.OrdinalIgnoreCase)) == true)
+                {
+                    return candidate;
+                }
+            }
+            catch (Exception ex)
+            {
+                session.LogDebug($"Could not check the deployment artifact for customer environment {candidate.Name} {candidate.DescribeVersion()}: {UndeployLogRedactor.FormatStoredLog(ex.Message)}");
+            }
+        }
+
+        // The engine also supports legacy removal without an artifact.
+        return candidates[0];
+    }
+
+    private async Task<(UndeployLogStream Stream, Action Unsubscribe)?> SubscribeToUndeployLogs(CustomerEnvironment environment)
     {
         var subject = $"CUSTOMERPORTAL.DEPLOYMENT.{environment.Id}";
         try
@@ -298,15 +342,16 @@ internal class CustomerEnvironmentServices(
             var messageBus = customerPortalClient is IUndeployMessageBusClient undeployClient
                 ? await undeployClient.GetUndeployMessageBusTransport()
                 : await customerPortalClient.GetMessageBusTransport();
-            UndeployLogStream? logStream = new(session);
-            OnMbMessageCallback callback = (_, message) => Volatile.Read(ref logStream)?.Write(message);
+            var logStream = new UndeployLogStream(session);
+            UndeployLogStream? activeStream = logStream;
+            OnMbMessageCallback callback = (_, message) => Volatile.Read(ref activeStream)?.Write(message);
 
             session.LogInformation($"Showing live undeploy logs for customer environment {environment.Name} {environment.DescribeVersion()}...");
             session.LogDebug($"Subscribing messagebus subject {subject}");
             messageBus.Subscribe(subject, callback);
-            return () =>
+            return (logStream, () =>
             {
-                Volatile.Write(ref logStream, null);
+                Volatile.Write(ref activeStream, null);
                 if (messageBus is IUnsubscribableMessageBusTransport unsubscribable)
                 {
                     try
@@ -318,7 +363,7 @@ internal class CustomerEnvironmentServices(
                         session.LogDebug($"Could not unsubscribe from MessageBus subject {subject}: {UndeployLogRedactor.FormatStoredLog(ex.Message)}");
                     }
                 }
-            };
+            });
         }
         catch (Exception ex)
         {

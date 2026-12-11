@@ -23,12 +23,16 @@ public class CustomerEnvironmentServicesTests
 
     public CustomerEnvironmentServicesTests()
     {
-        _services = new CustomerEnvironmentServices(
+        _services = CreateServices(TimeSpan.Zero);
+    }
+
+    private CustomerEnvironmentServices CreateServices(TimeSpan logCompletionTimeout) =>
+        new(
             _customerPortalClientMock.Object,
             _sessionMock.Object,
             _environmentUtilitiesMock.Object,
-            _environmentDeploymentHandlerMock.Object);
-    }
+            _environmentDeploymentHandlerMock.Object,
+            logCompletionTimeout);
 
     [Fact]
     public async Task GetCustomerEnvironment_WhenEnvironmentExists_LogsItsCurrentVersion()
@@ -119,6 +123,8 @@ public class CustomerEnvironmentServicesTests
         messageBus.Verify(m => m.Subscribe(It.IsAny<string>(), It.IsAny<OnMbMessageCallback>()), Times.Once);
         unsubscribable?.Verify(m => m.Unsubscribe(It.IsAny<string>(), It.IsAny<OnMbMessageCallback>()), Times.Never);
 
+        callback!(subject, new MbMessage { Data = $$"""{"DeploymentStatus":{{(int)DeploymentStatus.Terminated}},"Data":null}""" });
+        Assert.False(operation.IsCompleted);
         termination.SetResult([]);
         await operation.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -130,6 +136,106 @@ public class CustomerEnvironmentServicesTests
         _sessionMock.Verify(s => s.LogError(It.IsAny<Exception>()), Times.Never);
         callback!(subject, message);
         _sessionMock.Verify(s => s.LogInformation(progress), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(DeploymentStatus.Terminated)]
+    [InlineData(DeploymentStatus.TerminationFailed)]
+    public async Task TerminateOtherVersions_WhenThePortalFinishesFirst_KeepsTheLogSubscriptionUntilTheTerminalEvent(
+        DeploymentStatus terminalStatus)
+    {
+        const string subject = "CUSTOMERPORTAL.DEPLOYMENT.20";
+        const string lateLog = "Deployment removal finished.";
+        var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
+        SetupVersionsToTerminate(currentVersion,
+            new CustomerEnvironment { Id = 20, Name = "env", Version = 2, Status = DeploymentStatus.DeploymentSucceeded });
+        var messageBus = new Mock<IUnsubscribableMessageBusTransport>();
+        OnMbMessageCallback? callback = null;
+        messageBus.Setup(m => m.Subscribe(subject, It.IsAny<OnMbMessageCallback>()))
+            .Callback<string, OnMbMessageCallback>((_, handler) => callback = handler);
+        _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).ReturnsAsync(messageBus.Object);
+        _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(It.IsAny<CustomerEnvironmentCollection>()))
+            .ReturnsAsync([]);
+        var services = CreateServices(TimeSpan.FromSeconds(5));
+
+        Task operation = services.TerminateOtherVersions(currentVersion, true, true, true);
+
+        Assert.False(operation.IsCompleted);
+        Assert.NotNull(callback);
+        messageBus.Verify(m => m.Unsubscribe(subject, callback), Times.Never);
+        callback(subject, new MbMessage
+        {
+            Data = $$"""{"DeploymentStatus":{{(int)DeploymentStatus.Terminating}},"Data":"Deployment removal finished."}"""
+        });
+        _sessionMock.Verify(s => s.LogInformation(lateLog), Times.Once);
+        Assert.False(operation.IsCompleted);
+
+        callback(subject, new MbMessage { Data = $$"""{"DeploymentStatus":{{(int)terminalStatus}},"Data":null}""" });
+        await operation.WaitAsync(TimeSpan.FromSeconds(2));
+
+        messageBus.Verify(m => m.Unsubscribe(subject, callback), Times.Once);
+        _sessionMock.Verify(s => s.LogInformation(string.Empty), Times.Never);
+        _sessionMock.Verify(s => s.LogInformation("Other versions terminated!"), Times.Once);
+    }
+
+    [Fact]
+    public async Task TerminateOtherVersions_WhenTheTerminalLogEventIsMissing_UnsubscribesAndReturnsThePortalResult()
+    {
+        const string subject = "CUSTOMERPORTAL.DEPLOYMENT.20";
+        var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
+        SetupVersionsToTerminate(currentVersion,
+            new CustomerEnvironment { Id = 20, Name = "env", Version = 2, Status = DeploymentStatus.DeploymentSucceeded });
+        var messageBus = new Mock<IUnsubscribableMessageBusTransport>();
+        _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).ReturnsAsync(messageBus.Object);
+        _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(It.IsAny<CustomerEnvironmentCollection>()))
+            .ReturnsAsync([]);
+        var services = CreateServices(TimeSpan.FromMilliseconds(10));
+
+        await services.TerminateOtherVersions(currentVersion, true, true, true).WaitAsync(TimeSpan.FromSeconds(2));
+
+        messageBus.Verify(m => m.Unsubscribe(subject, It.IsAny<OnMbMessageCallback>()), Times.Once);
+        _sessionMock.Verify(s => s.LogInformation("Other versions terminated!"), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(DeploymentStatus.DeploymentSucceeded, null, false, 10)]
+    [InlineData(DeploymentStatus.DeploymentSucceeded, "CustomerEnvironment_env_1.zip", false, 10)]
+    [InlineData(DeploymentStatus.DeploymentSucceeded, "customerenvironment_env_2.ZIP", false, 20)]
+    [InlineData(DeploymentStatus.DeploymentSucceeded, null, true, 10)]
+    [InlineData(DeploymentStatus.DeploymentFailed, null, false, 20)]
+    public async Task TerminateOtherVersions_WhenTheNewestDeploymentFailed_UsesItsVersionedArtifactToChooseTheLogTopic(
+        DeploymentStatus olderStatus, string? attachmentFilename, bool attachmentLookupFails, long expectedEnvironmentId)
+    {
+        var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
+        var olderVersion = new CustomerEnvironment { Id = 10, Name = "env", Version = 1, Status = olderStatus };
+        var newerVersion = new CustomerEnvironment { Id = 20, Name = "env", Version = 2, Status = DeploymentStatus.DeploymentFailed };
+        SetupVersionsToTerminate(currentVersion, olderVersion, newerVersion);
+        var attachmentLookup = _customerPortalClientMock.Setup(c => c.GetAttachmentsForEntity(newerVersion));
+        if (attachmentLookupFails)
+        {
+            attachmentLookup.ThrowsAsync(new InvalidOperationException("Attachment lookup unavailable."));
+        }
+        else
+        {
+            EntityDocumentationCollection attachments = attachmentFilename is null
+                ? []
+                : [new EntityDocumentation { Filename = attachmentFilename }];
+            attachmentLookup.ReturnsAsync(attachments);
+        }
+
+        var messageBus = new Mock<IMessageBusTransport>();
+        _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).ReturnsAsync(messageBus.Object);
+        _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(
+                It.Is<CustomerEnvironmentCollection>(versions => versions.SequenceEqual(new[] { olderVersion, newerVersion }))))
+            .ReturnsAsync([]);
+
+        await _services.TerminateOtherVersions(currentVersion, true, true, true);
+
+        messageBus.Verify(m => m.Subscribe($"CUSTOMERPORTAL.DEPLOYMENT.{expectedEnvironmentId}", It.IsAny<OnMbMessageCallback>()), Times.Once);
+        messageBus.VerifyNoOtherCalls();
+        _customerPortalClientMock.Verify(c => c.TerminateCustomerEnvironments(
+            It.Is<List<long>>(ids => ids.SequenceEqual(new long[] { 10, 20 })), It.IsAny<OperationAttributeCollection>()), Times.Once);
+        _sessionMock.Verify(s => s.LogInformation("Other versions terminated!"), Times.Once);
     }
 
     [Theory]

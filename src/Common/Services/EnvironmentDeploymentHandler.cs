@@ -200,7 +200,10 @@ public class EnvironmentDeploymentHandler(
                 }
 
                 session.LogPendingMessages();
-                await Task.Delay(waitPeriod, timeout.Token);
+                if (ids.Count > 0)
+                {
+                    await Task.Delay(waitPeriod, timeout.Token);
+                }
             }
             return failedIds;
         }

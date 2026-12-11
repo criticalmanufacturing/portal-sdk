@@ -19,7 +19,7 @@ public class EnvironmentUtilitiesTests
     }
 
     [Fact]
-    public async Task GetOtherVersionToTerminate_ReturnsTheOtherVersionsWithTheirVersionNumbers()
+    public async Task GetOtherVersionToTerminate_ReturnsTheOtherVersionsWithTheirVersionNumbersAndStatuses()
     {
         // Arrange
         var table = new DataTable();
@@ -27,8 +27,9 @@ public class EnvironmentUtilitiesTests
         table.Columns.Add("DefinitionId", typeof(long));
         table.Columns.Add("Name", typeof(string));
         table.Columns.Add("Version", typeof(int));
-        table.Rows.Add(10L, 1L, "env", 1);
-        table.Rows.Add(20L, 1L, "env", 2);
+        table.Columns.Add("Status", typeof(int));
+        table.Rows.Add(10L, 1L, "env", 1, (int)DeploymentStatus.DeploymentSucceeded);
+        table.Rows.Add(20L, 1L, "env", 2, (int)DeploymentStatus.NotDeployed);
         var dataSet = new DataSet();
         dataSet.Tables.Add(table);
 
@@ -43,6 +44,8 @@ public class EnvironmentUtilitiesTests
         // Assert
         Assert.NotNull(query);
         Assert.Single(query.Query.Fields, f => f.Name == "Version");
-        Assert.Equal(new[] { (10L, 1), (20L, 2) }, result.Select(ce => (ce.Id, ce.Version)));
+        Assert.Single(query.Query.Fields, f => f.Name == "Status");
+        Assert.Equal(new[] { (10L, 1, DeploymentStatus.DeploymentSucceeded), (20L, 2, DeploymentStatus.NotDeployed) },
+            result.Select(ce => (ce.Id, ce.Version, ce.Status)));
     }
 }

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Cmf.CustomerPortal.Sdk.Common;
 using Cmf.CustomerPortal.Sdk.Common.Services;
@@ -76,5 +77,46 @@ public class UndeployLogStreamTests
         session.Verify(s => s.LogDebug("Could not read a live undeploy log message."), Times.Once);
         session.Verify(s => s.LogInformation("Cleanup finished."), Times.Once);
         session.Verify(s => s.LogInformation(It.Is<string>(log => log.Contains("fake-secret"))), Times.Never);
+    }
+
+    [Fact]
+    public async Task CloseAsync_WaitsForInProgressLogAndRejectsLateMessages()
+    {
+        const string lastLine = "Cleanup finished.";
+        var pendingLogs = new ConcurrentQueue<string>();
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseWrite = new ManualResetEventSlim();
+        var session = new Mock<ISession>();
+        session.Setup(s => s.LogInformation(It.IsAny<string>())).Callback<string>(message =>
+        {
+            if (message == lastLine)
+            {
+                writing.SetResult();
+                releaseWrite.Wait(TimeSpan.FromSeconds(5));
+            }
+            pendingLogs.Enqueue(message);
+        });
+        var stream = new UndeployLogStream(session.Object);
+
+        Task callback = Task.Run(() => stream.Write(new MbMessage { Data = """{"Data":"Cleanup finished."}""" }));
+        Task closed;
+        try
+        {
+            await writing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            closed = stream.CloseAsync();
+            stream.Write(new MbMessage { Data = """{"Data":"Late message."}""" });
+
+            Assert.False(closed.IsCompleted);
+            Assert.Empty(pendingLogs);
+        }
+        finally
+        {
+            releaseWrite.Set();
+            await callback.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        await closed.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(lastLine, Assert.Single(pendingLogs));
     }
 }

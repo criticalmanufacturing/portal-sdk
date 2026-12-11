@@ -22,9 +22,11 @@ internal class CustomerEnvironmentServices(
     ISession session,
     IEnvironmentUtilities newEnvironmentUtilities,
     IEnvironmentDeploymentHandler environmentDeploymentHandler,
-    TimeSpan? undeployLogCompletionTimeout = null) : ICustomerEnvironmentServices
+    TimeSpan? undeployLogCompletionTimeout = null,
+    TimeSpan? undeployLogPreparationTimeout = null) : ICustomerEnvironmentServices
 {
     private static readonly TimeSpan DefaultUndeployLogCompletionTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan DefaultUndeployLogPreparationTimeout = TimeSpan.FromSeconds(20);
 
     public async Task<CustomerEnvironment> GetCustomerEnvironment(string name)
     {
@@ -232,12 +234,9 @@ internal class CustomerEnvironmentServices(
             string versionsToTerminate = string.Join(", ", customerEnvironmentsToTerminate.Select(ce => ce.DescribeVersion()));
             session.LogInformation($"Terminating {versionsToTerminate} of customer environment {customerEnvironment.Name}; keeping {customerEnvironment.DescribeVersion()}...");
 
-            (UndeployLogStream Stream, Action Unsubscribe)? subscription = null;
-            if (undeploy)
-            {
-                var versionToFollow = await SelectUndeployLogVersion(customerEnvironmentsToTerminate);
-                subscription = await SubscribeToUndeployLogs(versionToFollow);
-            }
+            var subscription = undeploy
+                ? await PrepareUndeployLogs(customerEnvironment.Name, customerEnvironmentsToTerminate)
+                : null;
 
             List<long> ceTerminationFailedIds;
             try
@@ -252,7 +251,12 @@ internal class CustomerEnvironmentServices(
             }
             finally
             {
-                subscription?.Unsubscribe();
+                if (subscription is { } activeSubscription)
+                {
+                    Task writesDrained = activeSubscription.Stream.CloseAsync();
+                    activeSubscription.Unsubscribe();
+                    await writesDrained;
+                }
                 session.LogPendingMessages();
             }
 
@@ -295,7 +299,24 @@ internal class CustomerEnvironmentServices(
         }
     }
 
-    private async Task<CustomerEnvironment> SelectUndeployLogVersion(CustomerEnvironmentCollection versions)
+    private async Task<(UndeployLogStream Stream, Action Unsubscribe)?> PrepareUndeployLogs(
+        string environmentName, CustomerEnvironmentCollection versions)
+    {
+        using var preparation = new CancellationTokenSource(undeployLogPreparationTimeout ?? DefaultUndeployLogPreparationTimeout);
+        try
+        {
+            var version = await SelectUndeployLogVersion(versions, preparation.Token);
+            return version is not null ? await SubscribeToUndeployLogs(version, preparation.Token) : null;
+        }
+        catch (OperationCanceledException) when (preparation.IsCancellationRequested)
+        {
+            session.LogInformation($"Live undeploy logs are unavailable for customer environment {environmentName} because log setup timed out.");
+            return null;
+        }
+    }
+
+    private async Task<CustomerEnvironment?> SelectUndeployLogVersion(
+        CustomerEnvironmentCollection versions, CancellationToken cancellationToken)
     {
         var candidates = versions
             .Where(version => version.Status != DeploymentStatus.NotDeployed)
@@ -304,11 +325,12 @@ internal class CustomerEnvironmentServices(
 
         if (candidates.Length < 2)
         {
-            return candidates.FirstOrDefault() ?? versions.MaxBy(version => version.Version)!;
+            return candidates.FirstOrDefault() ?? versions.MaxBy(version => version.Version);
         }
 
         foreach (var candidate in candidates)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (candidate.Status != DeploymentStatus.DeploymentFailed)
             {
                 return candidate;
@@ -318,7 +340,7 @@ internal class CustomerEnvironmentServices(
             {
                 // Match the exact versioned artifact name looked up by the deployment engine for removal.
                 string artifactName = $"CustomerEnvironment_{candidate.Name}_{candidate.Version}.zip";
-                var attachments = await customerPortalClient.GetAttachmentsForEntity(candidate);
+                var attachments = await customerPortalClient.GetAttachmentsForEntity(candidate).WaitAsync(cancellationToken);
                 if (attachments?.Any(attachment => string.Equals(attachment.Filename, artifactName, StringComparison.OrdinalIgnoreCase)) == true)
                 {
                     return candidate;
@@ -326,7 +348,9 @@ internal class CustomerEnvironmentServices(
             }
             catch (Exception ex)
             {
-                session.LogDebug($"Could not check the deployment artifact for customer environment {candidate.Name} {candidate.DescribeVersion()}: {UndeployLogRedactor.FormatStoredLog(ex.Message)}");
+                cancellationToken.ThrowIfCancellationRequested();
+                session.LogInformation($"Live undeploy logs are unavailable for customer environment {candidate.Name}. Could not determine which version to follow because the deployment artifact check failed for {candidate.DescribeVersion()}: {UndeployLogRedactor.FormatStoredLog(ex.Message)}");
+                return null;
             }
         }
 
@@ -334,24 +358,26 @@ internal class CustomerEnvironmentServices(
         return candidates[0];
     }
 
-    private async Task<(UndeployLogStream Stream, Action Unsubscribe)?> SubscribeToUndeployLogs(CustomerEnvironment environment)
+    private async Task<(UndeployLogStream Stream, Action Unsubscribe)?> SubscribeToUndeployLogs(
+        CustomerEnvironment environment, CancellationToken cancellationToken)
     {
         var subject = $"CUSTOMERPORTAL.DEPLOYMENT.{environment.Id}";
         try
         {
-            var messageBus = customerPortalClient is IUndeployMessageBusClient undeployClient
-                ? await undeployClient.GetUndeployMessageBusTransport()
-                : await customerPortalClient.GetMessageBusTransport();
+            cancellationToken.ThrowIfCancellationRequested();
+            var transport = customerPortalClient is IUndeployMessageBusClient undeployClient
+                ? undeployClient.GetUndeployMessageBusTransport(cancellationToken)
+                : customerPortalClient.GetMessageBusTransport();
+            var messageBus = await transport.WaitAsync(cancellationToken);
             var logStream = new UndeployLogStream(session);
-            UndeployLogStream? activeStream = logStream;
-            OnMbMessageCallback callback = (_, message) => Volatile.Read(ref activeStream)?.Write(message);
+            OnMbMessageCallback callback = (_, message) => logStream.Write(message);
 
+            cancellationToken.ThrowIfCancellationRequested();
             session.LogInformation($"Showing live undeploy logs for customer environment {environment.Name} {environment.DescribeVersion()}...");
             session.LogDebug($"Subscribing messagebus subject {subject}");
             messageBus.Subscribe(subject, callback);
             return (logStream, () =>
             {
-                Volatile.Write(ref activeStream, null);
                 if (messageBus is IUnsubscribableMessageBusTransport unsubscribable)
                 {
                     try
@@ -367,6 +393,7 @@ internal class CustomerEnvironmentServices(
         }
         catch (Exception ex)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             session.LogInformation($"Live undeploy logs are unavailable for customer environment {environment.Name} {environment.DescribeVersion()}: {UndeployLogRedactor.FormatStoredLog(ex.Message)}");
             return null;
         }

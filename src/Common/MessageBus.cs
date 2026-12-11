@@ -44,7 +44,7 @@ public class MessageBusTransportAdapter(Transport transport) : IUnsubscribableMe
 
 internal interface IUndeployMessageBusClient
 {
-    Task<IMessageBusTransport> GetUndeployMessageBusTransport();
+    Task<IMessageBusTransport> GetUndeployMessageBusTransport(CancellationToken cancellationToken);
 }
 
 public partial class CustomerPortalClient : IUndeployMessageBusClient
@@ -57,10 +57,10 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
 
     public Task<IMessageBusTransport> GetMessageBusTransport() => GetMessageBusTransport(forUndeploy: false);
 
-    Task<IMessageBusTransport> IUndeployMessageBusClient.GetUndeployMessageBusTransport() =>
-        GetMessageBusTransport(forUndeploy: true);
+    Task<IMessageBusTransport> IUndeployMessageBusClient.GetUndeployMessageBusTransport(CancellationToken cancellationToken) =>
+        GetMessageBusTransport(forUndeploy: true, cancellationToken);
 
-    private async Task<IMessageBusTransport> GetMessageBusTransport(bool forUndeploy)
+    private async Task<IMessageBusTransport> GetMessageBusTransport(bool forUndeploy, CancellationToken cancellationToken = default)
     {
         var cachedTransport = forUndeploy ? _undeployTransport : _transport;
         if (cachedTransport != null)
@@ -68,7 +68,7 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
             return cachedTransport;
         }
 
-        if (!await _transportLock.WaitAsync(TimeSpan.FromSeconds(30)))
+        if (!await _transportLock.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken))
         {
             throw new TimeoutException("Timed out waiting to configure MessageBus transport.");
         }
@@ -84,8 +84,9 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
             session.LogDebug($"Configuring message bus...");
 
             // create new transport using the config
+            cancellationToken.ThrowIfCancellationRequested();
             var applicationBootInformation =
-                await new GetApplicationBootInformationInput().GetApplicationBootInformationAsync(true);
+                await new GetApplicationBootInformationInput().GetApplicationBootInformationAsync(true).WaitAsync(cancellationToken);
             var transportConfig = JsonSerializer.Deserialize<TransportConfig>(applicationBootInformation.TransportConfig);
             if (transportConfig == null)
             {
@@ -108,7 +109,7 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
                 messageBus.SetDataGroupToken(tokens.DataGroupsToken);
             }, formatDiagnostic: forUndeploy ? UndeployLogRedactor.FormatStoredLog : null);
 
-            await ConnectMessageBusAsync(messageBus, tokenRefresher, TimeSpan.FromSeconds(15), forUndeploy);
+            await ConnectMessageBusAsync(messageBus, tokenRefresher, TimeSpan.FromSeconds(15), forUndeploy, cancellationToken);
             var adapter = new MessageBusTransportAdapter(messageBus);
             if (forUndeploy)
             {
@@ -127,7 +128,9 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
 
     }
 
-    internal async Task ConnectMessageBusAsync(Transport messageBus, MessageBusTokenRefresher tokenRefresher, TimeSpan timeout, bool forUndeploy)
+    internal async Task ConnectMessageBusAsync(
+        Transport messageBus, MessageBusTokenRefresher tokenRefresher, TimeSpan timeout,
+        bool forUndeploy, CancellationToken cancellationToken = default)
     {
         var connection = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Connection.ConnectHandler onConnected = () => connection.TrySetResult();
@@ -153,12 +156,14 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
 
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             messageBus.Start();
             if (!messageBus.IsConnected)
             {
-                await Task.WhenAny(connection.Task, Task.Delay(timeout));
+                await Task.WhenAny(connection.Task, Task.Delay(timeout, cancellationToken));
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             if (!messageBus.IsConnected)
             {
                 var error = new TimeoutException("Timed out waiting for client to connect to MessageBus");

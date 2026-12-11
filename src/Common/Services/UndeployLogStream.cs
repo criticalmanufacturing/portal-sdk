@@ -1,5 +1,6 @@
 using System;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Cmf.CustomerPortal.BusinessObjects;
 using Cmf.MessageBus.Messages;
@@ -9,6 +10,10 @@ namespace Cmf.CustomerPortal.Sdk.Common.Services;
 internal sealed class UndeployLogStream(ISession session)
 {
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Lock _writeLock = new();
+    private bool _closed;
+    private int _activeWrites;
+    private TaskCompletionSource? _writesDrained;
 
     public async Task WaitForCompletionAsync(TimeSpan timeout)
     {
@@ -23,6 +28,49 @@ internal sealed class UndeployLogStream(ISession session)
     }
 
     public void Write(MbMessage message)
+    {
+        lock (_writeLock)
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            _activeWrites++;
+        }
+
+        try
+        {
+            WriteMessage(message);
+        }
+        finally
+        {
+            lock (_writeLock)
+            {
+                if (--_activeWrites == 0)
+                {
+                    _writesDrained?.TrySetResult();
+                }
+            }
+        }
+    }
+
+    public Task CloseAsync()
+    {
+        lock (_writeLock)
+        {
+            _closed = true;
+            if (_activeWrites == 0)
+            {
+                return Task.CompletedTask;
+            }
+
+            _writesDrained ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+            return _writesDrained.Task;
+        }
+    }
+
+    private void WriteMessage(MbMessage message)
     {
         if (string.IsNullOrWhiteSpace(message?.Data))
         {

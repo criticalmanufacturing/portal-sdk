@@ -26,13 +26,14 @@ public class CustomerEnvironmentServicesTests
         _services = CreateServices(TimeSpan.Zero);
     }
 
-    private CustomerEnvironmentServices CreateServices(TimeSpan logCompletionTimeout) =>
+    private CustomerEnvironmentServices CreateServices(TimeSpan logCompletionTimeout, TimeSpan? logPreparationTimeout = null) =>
         new(
             _customerPortalClientMock.Object,
             _sessionMock.Object,
             _environmentUtilitiesMock.Object,
             _environmentDeploymentHandlerMock.Object,
-            logCompletionTimeout);
+            logCompletionTimeout,
+            logPreparationTimeout);
 
     [Fact]
     public async Task GetCustomerEnvironment_WhenEnvironmentExists_LogsItsCurrentVersion()
@@ -198,30 +199,21 @@ public class CustomerEnvironmentServicesTests
     }
 
     [Theory]
-    [InlineData(DeploymentStatus.DeploymentSucceeded, null, false, 10)]
-    [InlineData(DeploymentStatus.DeploymentSucceeded, "CustomerEnvironment_env_1.zip", false, 10)]
-    [InlineData(DeploymentStatus.DeploymentSucceeded, "customerenvironment_env_2.ZIP", false, 20)]
-    [InlineData(DeploymentStatus.DeploymentSucceeded, null, true, 10)]
-    [InlineData(DeploymentStatus.DeploymentFailed, null, false, 20)]
+    [InlineData(DeploymentStatus.DeploymentSucceeded, null, 10)]
+    [InlineData(DeploymentStatus.DeploymentSucceeded, "CustomerEnvironment_env_1.zip", 10)]
+    [InlineData(DeploymentStatus.DeploymentSucceeded, "customerenvironment_env_2.ZIP", 20)]
+    [InlineData(DeploymentStatus.DeploymentFailed, null, 20)]
     public async Task TerminateOtherVersions_WhenTheNewestDeploymentFailed_UsesItsVersionedArtifactToChooseTheLogTopic(
-        DeploymentStatus olderStatus, string? attachmentFilename, bool attachmentLookupFails, long expectedEnvironmentId)
+        DeploymentStatus olderStatus, string? attachmentFilename, long expectedEnvironmentId)
     {
         var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
         var olderVersion = new CustomerEnvironment { Id = 10, Name = "env", Version = 1, Status = olderStatus };
         var newerVersion = new CustomerEnvironment { Id = 20, Name = "env", Version = 2, Status = DeploymentStatus.DeploymentFailed };
         SetupVersionsToTerminate(currentVersion, olderVersion, newerVersion);
-        var attachmentLookup = _customerPortalClientMock.Setup(c => c.GetAttachmentsForEntity(newerVersion));
-        if (attachmentLookupFails)
-        {
-            attachmentLookup.ThrowsAsync(new InvalidOperationException("Attachment lookup unavailable."));
-        }
-        else
-        {
-            EntityDocumentationCollection attachments = attachmentFilename is null
-                ? []
-                : [new EntityDocumentation { Filename = attachmentFilename }];
-            attachmentLookup.ReturnsAsync(attachments);
-        }
+        EntityDocumentationCollection attachments = attachmentFilename is null
+            ? []
+            : [new EntityDocumentation { Filename = attachmentFilename }];
+        _customerPortalClientMock.Setup(c => c.GetAttachmentsForEntity(newerVersion)).ReturnsAsync(attachments);
 
         var messageBus = new Mock<IMessageBusTransport>();
         _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).ReturnsAsync(messageBus.Object);
@@ -236,6 +228,75 @@ public class CustomerEnvironmentServicesTests
         _customerPortalClientMock.Verify(c => c.TerminateCustomerEnvironments(
             It.Is<List<long>>(ids => ids.SequenceEqual(new long[] { 10, 20 })), It.IsAny<OperationAttributeCollection>()), Times.Once);
         _sessionMock.Verify(s => s.LogInformation("Other versions terminated!"), Times.Once);
+    }
+
+    [Fact]
+    public async Task TerminateOtherVersions_WhenArtifactLookupFails_ContinuesUndeployWithoutLiveLogs()
+    {
+        var currentVersion = new CustomerEnvironment { Id = 40, Name = "env", Version = 4 };
+        var deployedVersion = new CustomerEnvironment { Id = 20, Name = "env", Version = 2, Status = DeploymentStatus.DeploymentSucceeded };
+        var failedVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3, Status = DeploymentStatus.DeploymentFailed };
+        SetupVersionsToTerminate(currentVersion, deployedVersion, failedVersion);
+        _customerPortalClientMock.Setup(c => c.GetAttachmentsForEntity(failedVersion))
+            .ThrowsAsync(new InvalidOperationException("Attachment lookup unavailable --token=fake-secret"));
+        _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(It.IsAny<CustomerEnvironmentCollection>()))
+            .ReturnsAsync([]);
+
+        await _services.TerminateOtherVersions(currentVersion, true, true, true);
+
+        _sessionMock.Verify(s => s.LogInformation(
+            "Live undeploy logs are unavailable for customer environment env. Could not determine which version to follow because the deployment artifact check failed for version 3 (Id 30): Attachment lookup unavailable --token=[REDACTED]"), Times.Once);
+        _sessionMock.Verify(s => s.LogInformation(It.Is<string>(message => message.Contains("fake-secret"))), Times.Never);
+        _sessionMock.Verify(s => s.LogError(It.IsAny<string>()), Times.Never);
+        _sessionMock.Verify(s => s.LogError(It.IsAny<Exception>()), Times.Never);
+        _customerPortalClientMock.Verify(c => c.GetMessageBusTransport(), Times.Never);
+        _customerPortalClientMock.Verify(c => c.TerminateCustomerEnvironments(
+            It.Is<List<long>>(ids => ids.SequenceEqual(new long[] { 20, 30 })), It.IsAny<OperationAttributeCollection>()), Times.Once);
+        _environmentDeploymentHandlerMock.Verify(h => h.WaitForEnvironmentsToBeTerminated(
+            It.Is<CustomerEnvironmentCollection>(versions => versions.SequenceEqual(new[] { deployedVersion, failedVersion }))), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TerminateOtherVersions_WhenLogPreparationTimesOut_StillUndeploysWithoutSubscribing(bool attachmentLookupPending)
+    {
+        var currentVersion = new CustomerEnvironment { Id = 40, Name = "env", Version = 4 };
+        var deployedVersion = new CustomerEnvironment { Id = 20, Name = "env", Version = 2, Status = DeploymentStatus.DeploymentSucceeded };
+        var failedVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3, Status = DeploymentStatus.DeploymentFailed };
+        SetupVersionsToTerminate(currentVersion, deployedVersion, failedVersion);
+
+        var attachments = new TaskCompletionSource<EntityDocumentationCollection>();
+        var transport = new TaskCompletionSource<IMessageBusTransport>();
+        var messageBus = new Mock<IMessageBusTransport>();
+        _customerPortalClientMock.Setup(c => c.GetAttachmentsForEntity(failedVersion)).Returns(attachments.Task);
+        _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).Returns(transport.Task);
+        _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(It.IsAny<CustomerEnvironmentCollection>()))
+            .ReturnsAsync([]);
+        if (!attachmentLookupPending)
+        {
+            attachments.SetResult([]);
+        }
+
+        var services = CreateServices(TimeSpan.Zero, TimeSpan.FromMilliseconds(200));
+        await services.TerminateOtherVersions(currentVersion, true, true, true).WaitAsync(TimeSpan.FromSeconds(5));
+
+        _customerPortalClientMock.Verify(c => c.TerminateCustomerEnvironments(
+            It.Is<List<long>>(ids => ids.SequenceEqual(new long[] { 20, 30 })), It.IsAny<OperationAttributeCollection>()), Times.Once);
+        _environmentDeploymentHandlerMock.Verify(h => h.WaitForEnvironmentsToBeTerminated(
+            It.Is<CustomerEnvironmentCollection>(versions => versions.SequenceEqual(new[] { deployedVersion, failedVersion }))), Times.Once);
+        _sessionMock.Verify(s => s.LogInformation("Live undeploy logs are unavailable for customer environment env because log setup timed out."), Times.Once);
+        _sessionMock.Verify(s => s.LogInformation("Other versions terminated!"), Times.Once);
+        _sessionMock.Verify(s => s.LogError(It.IsAny<string>()), Times.Never);
+        _sessionMock.Verify(s => s.LogError(It.IsAny<Exception>()), Times.Never);
+
+        // Release the pending request after undeploy has finished.
+        attachments.TrySetResult([new EntityDocumentation { Filename = "CustomerEnvironment_env_3.zip" }]);
+        transport.SetResult(messageBus.Object);
+
+        _customerPortalClientMock.Verify(c => c.GetAttachmentsForEntity(failedVersion), Times.Once);
+        _customerPortalClientMock.Verify(c => c.GetMessageBusTransport(), attachmentLookupPending ? Times.Never() : Times.Once());
+        messageBus.VerifyNoOtherCalls();
     }
 
     [Theory]

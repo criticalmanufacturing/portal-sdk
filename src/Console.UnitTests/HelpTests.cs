@@ -16,7 +16,7 @@ public class HelpTests
 
         // Assert
         Assert.Equal(
-            ["login", "deploy", "undeploy", "publish", "cancel", "create", "healthcheck", "download", "get", "logs",
+            ["login", "deploy", "undeploy", "publish", "cancel", "configure", "create", "healthcheck", "download", "get", "logs",
              "checkagentconnection", "createinfrastructure", "deployagent", "download-artifacts", "install-app", "publish-package", "uninstall-app"],
             ListedCommands(help));
     }
@@ -26,6 +26,7 @@ public class HelpTests
     [InlineData("undeploy -h", new[] { "app, application", "env, environment" })]
     [InlineData("publish -h", new[] { "deploymentpackage", "installationpackage" })]
     [InlineData("cancel -h", new[] { "app, application", "env, environment" })]
+    [InlineData("configure -h", new[] { "env, environment" })]
     [InlineData("create -h", new[] { "infra, infrastructure" })]
     [InlineData("healthcheck -h", new[] { "agent" })]
     [InlineData("download -h", new[] { "artifacts" })]

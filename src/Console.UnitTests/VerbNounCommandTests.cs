@@ -1,6 +1,7 @@
 using Cmf.CustomerPortal.Sdk.Common;
 using Cmf.CustomerPortal.Sdk.Console.Base;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Cancel;
+using Cmf.CustomerPortal.Sdk.Console.Commands.Configure;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Create;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Deploy;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Download;
@@ -35,6 +36,9 @@ public class VerbNounCommandTests(CommandLineFixture fixture) : IClassFixture<Co
         { "cancel environment my-env", typeof(CancelEnvironmentCommand) },
         { "cancel app my-app -ce env", typeof(CancelAppCommand) },
         { "cancel application my-app --customer-environment env", typeof(CancelAppCommand) },
+        { "configure env my-env", typeof(ConfigureEnvironmentCommand) },
+        { "configure env my-env -params \"{file}\" -lic \"L1,L2\" -pck package -trg dockerswarm --replace-tokens A=1 B=2", typeof(ConfigureEnvironmentCommand) },
+        { "configure environment my-env -d desc -v", typeof(ConfigureEnvironmentCommand) },
         { "create infrastructure", typeof(CreateInfrastructureCommand) },
         { "create infra my-infra --customer customer --ignore-if-exists -params \"{file}\"", typeof(CreateInfrastructureCommand) },
         { "healthcheck agent my-agent", typeof(HealthcheckAgentCommand) },
@@ -77,6 +81,7 @@ public class VerbNounCommandTests(CommandLineFixture fixture) : IClassFixture<Co
     [InlineData("undeploy app my-app -ce env", "name", "my-app")]
     [InlineData("cancel env my-env", "name", "my-env")]
     [InlineData("cancel app my-app -ce env", "name", "my-app")]
+    [InlineData("configure env my-env -lic L --replace-tokens A=1 B=2", "name", "my-env")]
     [InlineData("create infrastructure my-infra", "name", "my-infra")]
     [InlineData("healthcheck agent my-agent", "agent-name", "my-agent")]
     [InlineData("download artifacts my-env", "name", "my-env")]
@@ -140,6 +145,14 @@ public class VerbNounCommandTests(CommandLineFixture fixture) : IClassFixture<Co
     [InlineData("cancel env one two")]
     [InlineData("cancel app my-app")]
     [InlineData("cancel app -ce env")]
+    [InlineData("configure env")]
+    [InlineData("configure env one two")]
+    [InlineData("configure env my-env -s site")]
+    [InlineData("configure env my-env -type Staging")]
+    [InlineData("configure env my-env -ci infra")]
+    [InlineData("configure env my-env -tov")]
+    [InlineData("configure env my-env -i")]
+    [InlineData("configure env my-env -trg unknown")]
     [InlineData("healthcheck agent")]
     [InlineData("healthcheck agent my-agent -ce env")]
     [InlineData("publish deploymentpackage \"{dir}\\missing\"")]
@@ -158,6 +171,7 @@ public class VerbNounCommandTests(CommandLineFixture fixture) : IClassFixture<Co
     [InlineData("logs env my-env --version -1")]
     [InlineData("logs env my-env -f xml")]
     [InlineData("cancel")]
+    [InlineData("configure")]
     [InlineData("get")]
     [InlineData("logs")]
     [InlineData("create")]

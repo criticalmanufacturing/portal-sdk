@@ -286,14 +286,20 @@ public class NewEnvironmentHandlerTests
             .ReturnsAsync("termination logs for 20");
 
         // Instantiate handler (isInfrastructureAgent true to avoid deployment package updates)
+        var customerEnvironmentServices = new CustomerEnvironmentServices(mockClient.Object, mockSession.Object, mockUtils.Object, mockEnvDeploymentHandler.Object);
         var handler = new NewEnvironmentHandler(
             mockClient.Object,
             mockSession.Object,
-            mockFilesystem.Object,
             mockUtils.Object,
             mockEnvDeploymentHandler.Object,
-            new CustomerEnvironmentServices(mockClient.Object, mockSession.Object, mockUtils.Object, mockEnvDeploymentHandler.Object),
-            mockLicenseServices.Object
+            customerEnvironmentServices,
+            new ConfigureEnvironmentHandler(
+                mockSession.Object,
+                mockFilesystem.Object,
+                mockClient.Object,
+                mockUtils.Object,
+                customerEnvironmentServices,
+                mockLicenseServices.Object)
         );
 
         // Act & Assert

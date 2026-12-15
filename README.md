@@ -55,6 +55,7 @@ Commands:
 | <a href="#undeploy-app">`undeploy app <name>`</a> | Uninstalls an App from a Customer Environment | `uninstall-app` |
 | <a href="#cancel-env">`cancel env <name>`</a> | Cancels the in-progress deployment of a Customer Environment | |
 | <a href="#cancel-app">`cancel app <name>`</a> | Cancels the in-progress installation of an App in a Customer Environment | |
+| <a href="#configure-env">`configure env <name>`</a> | Configures a new version of an existing Customer Environment, as `deploy env` does, without deploying it | |
 | <a href="#create-infrastructure">`create infrastructure [name]`</a> | Creates a Customer Infrastructure | `createinfrastructure` |
 | <a href="#healthcheck-agent">`healthcheck agent [agent-name]`</a> | Checks if an Infrastructure Agent is connected | `checkagentconnection` |
 | <a href="#publish-deploymentpackage">`publish deploymentpackage <path>`</a> | Publishes one or more Deployment Package manifests into the Customer Portal | `publish` |
@@ -73,6 +74,7 @@ Put the name right after the noun, e.g. `deploy env my-env --replace-tokens A=1 
 Examples:
   - `cmf-portal -h` - displays help about the tool's usage, available flags and commands.
   - `cmf-portal deploy env my-env -params parameters.json -lic "License 1,License 2" -s "My Site" --package=@criticalmanufacturing\mes:11.0.0 -trg dockerswarm` - Creates and deploys the Customer Environment `my-env`
+  - `cmf-portal configure env my-env -params parameters.json --package=@criticalmanufacturing\mes:11.1.0 -lic "License 1"` - Configures a new version of `my-env` with the parameters and Deployment Package, without deploying it
   - `cmf-portal deploy app my-app -ce my-env -av 1.0.0 -lic "My License"` - Installs version 1.0.0 of `my-app` in `my-env`
   - `cmf-portal healthcheck agent <agent-name>` - Check if the Infrastructure Agent named <agent-name> is connected
   - `cmf-portal healthcheck agent -ce <customer-environment>` - Check if the Infrastructure Agent associated with <customer-environment> is connected
@@ -240,6 +242,27 @@ Arguments:
 Options:
   - `-v, --verbose` - Show detailed logging
   - `-ce, --customer-environment <customer-environment>` - **REQUIRED** - Name of the Customer Environment where the App is installed.
+  - `-?, -h, --help` - Show help and usage information
+
+### configure env
+
+Configures a new version of an existing Customer Environment without deploying it, so it can be deployed later. It applies the same configuration as <a href="#deploy-env">`deploy env`</a> does to an existing Customer Environment, in the same order: description and Deployment Target, a new version (unless the latest version is still created and not deployed), parameters, then Deployment Package and Licenses. Options that are not given keep the current configuration. Fails if the Customer Environment does not exist.
+
+Unlike `deploy env`, it does not check the connection to the agent, terminate other versions or deploy the version.
+
+Usage: `cmf-portal configure env <name> [options]` (alias: `configure environment`)
+
+Arguments:
+  - `name` - **REQUIRED** - Name of the Customer Environment
+
+Options:
+  - `-v, --verbose` - Show detailed logging
+  - `--replace-tokens <MyToken=value MyToken2=value2>` - Replace the tokens specified in the input files using the proper syntax (e.g. #{MyToken}#) with the specified values. E.g. MyToken=value MyToken2=value2.
+  - `-d, --description <description>` - Description of the new Customer Environment
+  - `-params, --parameters <parameters>` - Path to parameters file that describes the Customer Environment. Its parameters are merged into the current ones.
+  - `-trg, --target <AzureKubernetesServiceTarget|dockerswarm|KubernetesOnPremisesTarget|KubernetesRemoteTarget|OpenShiftOnPremisesTarget|OpenShiftRemoteTarget|portainer>` - Name of the Deployment Target to use for the Customer Environment
+  - `-pck, --package <package>` - Name of the Deployment Package to use for the Customer Environment
+  - `-lic, --license <License 1,License 2>` - Comma-separated names of the Licenses' Unique Name
   - `-?, -h, --help` - Show help and usage information
 
 ### create infrastructure

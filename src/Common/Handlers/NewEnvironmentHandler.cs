@@ -99,7 +99,6 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
                     {
                         // The package update uses the saved target to calculate defaults and valid keys.
                         environment.DeploymentTarget = deploymentTarget;
-                        environment.Parameters = null;
                         environment = await customerEnvironmentServices.UpdateEnvironment(environment);
                     }
 

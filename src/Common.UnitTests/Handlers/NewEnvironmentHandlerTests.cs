@@ -178,12 +178,14 @@ public class NewEnvironmentHandlerTests
         fileSystem.AddFile(parametersFile.FullName, new MockFileData(parameterJson));
         using var mock = AutoMock.GetLoose(builder => builder.RegisterInstance(fileSystem).As<IFileSystem>());
 
+        const string existingParameters = """{"existingSetting":"keep"}""";
         string targetName = target.ToString();
         var customerEnvironment = new CustomerEnvironment()
         {
             Name = name, Id = 10, Version = 3, UniversalState = UniversalState.Created,
             Status = DeploymentStatus.DeploymentFailed,
-            DeploymentTarget = changesTarget ? "OpenShiftRemoteTarget" : targetName
+            DeploymentTarget = changesTarget ? "OpenShiftRemoteTarget" : targetName,
+            Parameters = existingParameters
         };
         var deploymentPackage = new DeploymentPackage() { Name = deploymentPackageName, Id = 5 };
         var updatedEnvironment = new CustomerEnvironment()
@@ -215,7 +217,7 @@ public class NewEnvironmentHandlerTests
             .Setup(x => x.UpdateEnvironment(customerEnvironment))
             .Callback<CustomerEnvironment>(environment =>
             {
-                Assert.Null(environment.Parameters);
+                Assert.Equal(existingParameters, environment.Parameters);
                 Assert.Equal(targetName, environment.DeploymentTarget);
                 operations.Add("save target");
             })

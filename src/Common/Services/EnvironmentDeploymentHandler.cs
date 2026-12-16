@@ -167,25 +167,23 @@ public class EnvironmentDeploymentHandler(
         await ProcessEnvironmentDeployment(customerEnvironment, deploymentTarget, outputDir);
     }
 
+    /// <inheritdoc/>
     public async Task<List<long>> WaitForEnvironmentsToBeTerminated(CustomerEnvironmentCollection customerEnvironments)
     {
-        var timeout = new TimeSpan(0, 30, 0);
-        var waitPeriod = new TimeSpan(0, 0, 5);
-        var ids = new HashSet<long>(customerEnvironments.Select(ce => ce.Id));
-        var ctSource = new CancellationTokenSource();
-        CancellationToken ct = ctSource.Token;
-        List<long> ceTerminationFailedIds = new List<long>();
-        var task = Task.Run(async () =>
-        {
-            var result = false;
-            while (!result)
-            {
-                if (ct.IsCancellationRequested)
-                {
-                    ct.ThrowIfCancellationRequested();
-                }
+        ArgumentNullException.ThrowIfNull(customerEnvironments);
 
-                var checkedCustomerEnvironments = await customerPortalClient.GetCustomerEnvironmentsById(ids.ToArray());
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(30));
+        var waitPeriod = TimeSpan.FromSeconds(5);
+        var ids = new HashSet<long>(customerEnvironments.Select(ce => ce.Id));
+        List<long> failedIds = [];
+
+        try
+        {
+            while (ids.Count > 0)
+            {
+                var checkedCustomerEnvironments = await customerPortalClient
+                    .GetCustomerEnvironmentsById([.. ids])
+                    .WaitAsync(timeout.Token);
                 foreach (var ce in checkedCustomerEnvironments)
                 {
                     // keep track of which environments have already been terminated
@@ -196,32 +194,22 @@ public class EnvironmentDeploymentHandler(
 
                         if (ce.Status == DeploymentStatus.TerminationFailed)
                         {
-                            ceTerminationFailedIds.Add(ce.Id);
+                            failedIds.Add(ce.Id);
                         }
                     }
                 }
 
-                if (ids.Count == 0)
+                session.LogPendingMessages();
+                if (ids.Count > 0)
                 {
-                    result = true;
+                    await Task.Delay(waitPeriod, timeout.Token);
                 }
-
-                await Task.Delay(waitPeriod);
             }
-        });
-
-        try
-        {
-            if (task != await Task.WhenAny(task, Task.Delay(timeout)))
-            {
-                throw new TimeoutException($"Timeout while waiting for Customer Environment {customerEnvironments.First().Name} versions to be terminated.");
-            }
-            return ceTerminationFailedIds;
+            return failedIds;
         }
-        finally
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
-            ctSource.Cancel();
-            ctSource.Dispose();
+            throw new TimeoutException($"Timeout while waiting for Customer Environment {customerEnvironments.First().Name} versions to be terminated.");
         }
     }
 

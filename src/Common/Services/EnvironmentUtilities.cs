@@ -201,6 +201,16 @@ namespace Cmf.CustomerPortal.Sdk.Common.Services
                     Name = "Version",
                     Position = 3,
                     Sort = Cmf.Foundation.Common.FieldSort.NoSort
+                },
+                new Field()
+                {
+                    Alias = "Status",
+                    ObjectName = "CustomerEnvironment",
+                    ObjectAlias = "CustomerEnvironment_1",
+                    IsUserAttribute = false,
+                    Name = "Status",
+                    Position = 4,
+                    Sort = Cmf.Foundation.Common.FieldSort.NoSort
                 }
             };
             query.Query.Relations = new RelationCollection();
@@ -217,7 +227,8 @@ namespace Cmf.CustomerPortal.Sdk.Common.Services
                         Id = (long)row["Id"],
                         Name = (string)row["Name"],
                         DefinitionId = (long)row["DefinitionId"],
-                        Version = Convert.ToInt32(row["Version"])
+                        Version = Convert.ToInt32(row["Version"]),
+                        Status = (DeploymentStatus)row["Status"]
                     });
                 }
             }

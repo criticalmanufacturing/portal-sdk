@@ -1,4 +1,5 @@
 using Cmf.CustomerPortal.Sdk.Common;
+using Cmf.CustomerPortal.Sdk.Common.Services;
 using Moq;
 
 namespace Common.UnitTests;
@@ -14,7 +15,7 @@ public class MessageBusTokenRefresherTests
     private Func<Task<MessageBusTokens>> _fetchTokens = () => Task.FromResult(new MessageBusTokens("security-token", "data-groups-token"));
     private int _fetchCount;
 
-    private MessageBusTokenRefresher CreateRefresher() => new(
+    private MessageBusTokenRefresher CreateRefresher(Func<string, string>? formatDiagnostic = null) => new(
         _sessionMock.Object,
         () =>
         {
@@ -22,7 +23,8 @@ public class MessageBusTokenRefresherTests
             return _fetchTokens();
         },
         _appliedTokens.Add,
-        _timeProvider);
+        _timeProvider,
+        formatDiagnostic);
 
     [Fact]
     public void OnTransportException_Unauthorized_AppliesNewTokens()
@@ -76,15 +78,16 @@ public class MessageBusTokenRefresherTests
     public void OnTransportException_FetchFails_LogsAndDoesNotApplyTokens()
     {
         // Arrange
-        var refresher = CreateRefresher();
-        _fetchTokens = () => Task.FromException<MessageBusTokens>(new HttpRequestException("portal unavailable"));
+        var refresher = CreateRefresher(UndeployLogRedactor.FormatStoredLog);
+        _fetchTokens = () => Task.FromException<MessageBusTokens>(new HttpRequestException("portal unavailable --token=fake-secret"));
 
         // Act
         refresher.OnTransportException(Unauthorized);
 
         // Assert
         Assert.Empty(_appliedTokens);
-        _sessionMock.Verify(s => s.LogDebug(It.Is<string>(m => m.Contains("portal unavailable"))), Times.Once);
+        _sessionMock.Verify(s => s.LogDebug(It.Is<string>(m => m.Contains("portal unavailable --token=[REDACTED]"))), Times.Once);
+        _sessionMock.Verify(s => s.LogDebug(It.Is<string>(m => m.Contains("fake-secret"))), Times.Never);
     }
 
     [Fact]

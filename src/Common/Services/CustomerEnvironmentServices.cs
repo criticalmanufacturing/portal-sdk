@@ -166,13 +166,13 @@ internal class CustomerEnvironmentServices(
         }.CreateCustomerEnvironmentForCustomerInfrastructureAsync(true)).CustomerEnvironment;
 
     /// <inheritdoc/>
-    public async Task UpdateDeploymentPackage(CustomerEnvironment customerEnvironment, DeploymentPackage deploymentPackage, long[] softwareLicensesIds)
-        => await new UpdateCustomerEnvironmentDeploymentPackageInput
+    public async Task<CustomerEnvironment> UpdateDeploymentPackage(CustomerEnvironment customerEnvironment, DeploymentPackage deploymentPackage, long[] softwareLicensesIds)
+        => (await new UpdateCustomerEnvironmentDeploymentPackageInput
         {
             CustomerEnvironmentId = customerEnvironment.Id,
             DeploymentPackageId = deploymentPackage.Id,
             SoftwareLicenseIds = softwareLicensesIds
-        }.UpdateCustomerEnvironmentDeploymentPackageAsync(true);
+        }.UpdateCustomerEnvironmentDeploymentPackageAsync(true)).CustomerEnvironment;
 
     /// <inheritdoc/>
     public async Task TerminateOtherVersions(CustomerEnvironment customerEnvironment, bool terminateOtherVersionsRemove, bool terminateOtherVersionsRemoveVolumes, bool undeploy)

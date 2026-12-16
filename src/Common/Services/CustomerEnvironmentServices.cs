@@ -326,7 +326,7 @@ internal class CustomerEnvironmentServices(
     /// </summary>
     /// <param name="versions">The environment versions scheduled for termination.</param>
     /// <param name="cancellationToken">Cancels preparation and the wait for artifact lookups.</param>
-    /// <returns>The selected version, or <see langword="null"/> if an artifact lookup fails or the collection is empty.</returns>
+    /// <returns>The selected version, or <see langword="null"/> if an artifact lookup fails or no version is eligible for live logs.</returns>
     private async Task<CustomerEnvironment?> SelectUndeployLogVersion(
         CustomerEnvironmentCollection versions, CancellationToken cancellationToken)
     {
@@ -337,7 +337,7 @@ internal class CustomerEnvironmentServices(
 
         if (candidates.Length < 2)
         {
-            return candidates.FirstOrDefault() ?? versions.MaxBy(version => version.Version);
+            return candidates.FirstOrDefault();
         }
 
         foreach (var candidate in candidates)

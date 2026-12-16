@@ -73,6 +73,27 @@ public class CustomerEnvironmentServicesTests
         _customerPortalClientMock.Verify(c => c.GetMessageBusTransport(), Times.Never);
     }
 
+    [Fact]
+    public async Task TerminateOtherVersions_WhenNoVersionWasDeployed_SkipsLiveLogsAndWaitsForTermination()
+    {
+        var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
+        var olderVersion = new CustomerEnvironment { Id = 10, Name = "env", Version = 1, Status = DeploymentStatus.NotDeployed };
+        var newerVersion = new CustomerEnvironment { Id = 20, Name = "env", Version = 2, Status = DeploymentStatus.NotDeployed };
+        SetupVersionsToTerminate(currentVersion, olderVersion, newerVersion);
+        _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(It.IsAny<CustomerEnvironmentCollection>()))
+            .ReturnsAsync([]);
+
+        await _services.TerminateOtherVersions(currentVersion, true, true, true);
+
+        _customerPortalClientMock.Verify(c => c.GetMessageBusTransport(), Times.Never);
+        _sessionMock.Verify(s => s.LogInformation(It.Is<string>(message => message.StartsWith("Showing live undeploy logs"))), Times.Never);
+        _customerPortalClientMock.Verify(c => c.TerminateCustomerEnvironments(
+            It.Is<List<long>>(ids => ids.SequenceEqual(new long[] { 10, 20 })), It.IsAny<OperationAttributeCollection>()), Times.Once);
+        _environmentDeploymentHandlerMock.Verify(h => h.WaitForEnvironmentsToBeTerminated(
+            It.Is<CustomerEnvironmentCollection>(versions => versions.SequenceEqual(new[] { olderVersion, newerVersion }))), Times.Once);
+        _sessionMock.Verify(s => s.LogInformation("Other versions terminated!"), Times.Once);
+    }
+
     [Theory]
     [InlineData(false, null, null)]
     [InlineData(true, null, null)]
@@ -306,7 +327,8 @@ public class CustomerEnvironmentServicesTests
     {
         const string subject = "CUSTOMERPORTAL.DEPLOYMENT.20";
         var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
-        SetupVersionsToTerminate(currentVersion, new CustomerEnvironment { Id = 20, Name = "env", Version = 2 });
+        SetupVersionsToTerminate(currentVersion,
+            new CustomerEnvironment { Id = 20, Name = "env", Version = 2, Status = DeploymentStatus.DeploymentSucceeded });
         var messageBus = new Mock<IUnsubscribableMessageBusTransport>();
         if (unsubscribeFails)
         {
@@ -331,8 +353,8 @@ public class CustomerEnvironmentServicesTests
         const string subject = "CUSTOMERPORTAL.DEPLOYMENT.20";
         var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
         SetupVersionsToTerminate(currentVersion,
-            new CustomerEnvironment { Id = 10, Name = "env", Version = 1 },
-            new CustomerEnvironment { Id = 20, Name = "env", Version = 2 });
+            new CustomerEnvironment { Id = 10, Name = "env", Version = 1, Status = DeploymentStatus.DeploymentSucceeded },
+            new CustomerEnvironment { Id = 20, Name = "env", Version = 2, Status = DeploymentStatus.DeploymentSucceeded });
         var messageBus = new Mock<IUnsubscribableMessageBusTransport>();
         messageBus.Setup(m => m.Unsubscribe(subject, It.IsAny<OnMbMessageCallback>()))
             .Throws(new InvalidOperationException("Transport disconnected."));
@@ -354,7 +376,8 @@ public class CustomerEnvironmentServicesTests
     public async Task TerminateOtherVersions_WhenLiveLogsAreUnavailable_StillUndeploys()
     {
         var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
-        SetupVersionsToTerminate(currentVersion, new CustomerEnvironment { Id = 20, Name = "env", Version = 2 });
+        SetupVersionsToTerminate(currentVersion,
+            new CustomerEnvironment { Id = 20, Name = "env", Version = 2, Status = DeploymentStatus.DeploymentSucceeded });
         var client = new CustomerPortalClient(_sessionMock.Object, new MockFileSystem());
         var messageBus = new Transport(new TransportConfig
         {
@@ -392,7 +415,8 @@ public class CustomerEnvironmentServicesTests
     public async Task TerminateOtherVersions_WhenLiveLogSetupFails_RedactsTheFallbackMessage(string diagnostic, string safeDiagnostic)
     {
         var currentVersion = new CustomerEnvironment { Id = 30, Name = "env", Version = 3 };
-        SetupVersionsToTerminate(currentVersion, new CustomerEnvironment { Id = 20, Name = "env", Version = 2 });
+        SetupVersionsToTerminate(currentVersion,
+            new CustomerEnvironment { Id = 20, Name = "env", Version = 2, Status = DeploymentStatus.DeploymentSucceeded });
         _customerPortalClientMock.Setup(c => c.GetMessageBusTransport())
             .ThrowsAsync(new InvalidOperationException(diagnostic));
         _environmentDeploymentHandlerMock.Setup(h => h.WaitForEnvironmentsToBeTerminated(It.IsAny<CustomerEnvironmentCollection>()))

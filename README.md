@@ -182,7 +182,7 @@ Options:
 
 Creates a new Customer Environment version and terminates the other versions, removing deployments. This feature is in preview and may change.
 
-During undeploy, the command shows live logs from the most recent deployed version being terminated and waits for all selected versions to finish. If live logs are unavailable, the command reports that and continues waiting for termination.
+During undeploy, the command shows live logs from the latest version eligible for deployment removal, including versions whose deployment failed. It waits for all selected versions to finish. If live logs are unavailable, the command reports that and continues waiting for termination.
 
 RING progress messages appear as they are published. For Kubernetes targets, RING collects undeploy job output after waiting for the job pods to finish, so that output can take several minutes to appear.
 
@@ -634,7 +634,7 @@ Options:
 
 Creates a new CustomerEnvironment's version and terminates the other versions, removing deployments.
 
-During undeploy, the cmdlet shows live logs from the most recent deployed version being terminated and waits for all selected versions to finish.
+During undeploy, the cmdlet shows live logs from the latest version eligible for deployment removal, including versions whose deployment failed. It waits for all selected versions to finish.
 
 RING progress messages appear as they are published. For Kubernetes targets, RING collects undeploy job output after waiting for the job pods to finish, so that output can take several minutes to appear.
 

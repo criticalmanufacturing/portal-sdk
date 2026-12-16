@@ -235,7 +235,7 @@ internal class CustomerEnvironmentServices(
             session.LogInformation($"Terminating {versionsToTerminate} of customer environment {customerEnvironment.Name}; keeping {customerEnvironment.DescribeVersion()}...");
 
             var subscription = undeploy
-                ? await PrepareUndeployLogs(customerEnvironment.Name, customerEnvironmentsToTerminate)
+                ? await PrepareUndeployLogs(customerEnvironmentsToTerminate)
                 : null;
 
             List<long> ceTerminationFailedIds;
@@ -300,74 +300,31 @@ internal class CustomerEnvironmentServices(
     }
 
     /// <summary>
-    /// Selects the log source and subscribes using a shared time limit for both steps.
+    /// Subscribes to the latest version eligible for deployment removal, with a time limit for setup.
     /// </summary>
-    /// <param name="environmentName">The environment name to use in diagnostics.</param>
     /// <param name="versions">The environment versions scheduled for termination.</param>
     /// <returns>The log stream and its unsubscribe action, or <see langword="null"/> if live logs are unavailable.</returns>
     private async Task<(UndeployLogStream Stream, Action Unsubscribe)?> PrepareUndeployLogs(
-        string environmentName, CustomerEnvironmentCollection versions)
+        CustomerEnvironmentCollection versions)
     {
+        var version = versions
+            .Where(candidate => candidate.Status != DeploymentStatus.NotDeployed)
+            .MaxBy(candidate => candidate.Version);
+        if (version is null)
+        {
+            return null;
+        }
+
         using var preparation = new CancellationTokenSource(undeployLogPreparationTimeout ?? DefaultUndeployLogPreparationTimeout);
         try
         {
-            var version = await SelectUndeployLogVersion(versions, preparation.Token);
-            return version is not null ? await SubscribeToUndeployLogs(version, preparation.Token) : null;
+            return await SubscribeToUndeployLogs(version, preparation.Token);
         }
         catch (OperationCanceledException) when (preparation.IsCancellationRequested)
         {
-            session.LogInformation($"Live undeploy logs are unavailable for customer environment {environmentName} because log setup timed out.");
+            session.LogInformation($"Live undeploy logs are unavailable for customer environment {version.Name} because log setup timed out.");
             return null;
         }
-    }
-
-    /// <summary>
-    /// Selects the version to follow using deployment status and the version-specific artifact on failed deployments.
-    /// </summary>
-    /// <param name="versions">The environment versions scheduled for termination.</param>
-    /// <param name="cancellationToken">Cancels preparation and the wait for artifact lookups.</param>
-    /// <returns>The selected version, or <see langword="null"/> if an artifact lookup fails or no version is eligible for live logs.</returns>
-    private async Task<CustomerEnvironment?> SelectUndeployLogVersion(
-        CustomerEnvironmentCollection versions, CancellationToken cancellationToken)
-    {
-        var candidates = versions
-            .Where(version => version.Status != DeploymentStatus.NotDeployed)
-            .OrderByDescending(version => version.Version)
-            .ToArray();
-
-        if (candidates.Length < 2)
-        {
-            return candidates.FirstOrDefault();
-        }
-
-        foreach (var candidate in candidates)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (candidate.Status != DeploymentStatus.DeploymentFailed)
-            {
-                return candidate;
-            }
-
-            try
-            {
-                // Match the exact versioned artifact name looked up by the deployment engine for removal.
-                string artifactName = $"CustomerEnvironment_{candidate.Name}_{candidate.Version}.zip";
-                var attachments = await customerPortalClient.GetAttachmentsForEntity(candidate).WaitAsync(cancellationToken);
-                if (attachments?.Any(attachment => string.Equals(attachment.Filename, artifactName, StringComparison.OrdinalIgnoreCase)) == true)
-                {
-                    return candidate;
-                }
-            }
-            catch (Exception ex)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                session.LogInformation($"Live undeploy logs are unavailable for customer environment {candidate.Name}. Could not determine which version to follow because the deployment artifact check failed for {candidate.DescribeVersion()}: {UndeployLogRedactor.FormatStoredLog(ex.Message)}");
-                return null;
-            }
-        }
-
-        // The engine also supports legacy removal without an artifact.
-        return candidates[0];
     }
 
     /// <summary>

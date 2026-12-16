@@ -184,6 +184,8 @@ Creates a new Customer Environment version and terminates the other versions, re
 
 During undeploy, the command shows live logs from the most recent deployed version being terminated and waits for all selected versions to finish. If live logs are unavailable, the command reports that and continues waiting for termination.
 
+RING progress messages appear as they are published. For Kubernetes targets, RING collects undeploy job output after waiting for the job pods to finish, so that output can take several minutes to appear.
+
 Equivalent to powershell cmdlet <a href="#undeploy-environment">Undeploy-Environment</a>
 
 Usage: `cmf-portal undeploy env <name> [options]` (alias: `undeploy environment`)
@@ -633,6 +635,8 @@ Options:
 Creates a new CustomerEnvironment's version and terminates the other versions, removing deployments.
 
 During undeploy, the cmdlet shows live logs from the most recent deployed version being terminated and waits for all selected versions to finish.
+
+RING progress messages appear as they are published. For Kubernetes targets, RING collects undeploy job output after waiting for the job pods to finish, so that output can take several minutes to appear.
 
 Equivalent to the console command <a href="#undeploy-env">undeploy env</a>
 

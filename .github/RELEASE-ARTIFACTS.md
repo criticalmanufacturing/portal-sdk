@@ -36,3 +36,11 @@ sources. It does not rebuild binaries or replace GitHub release assets.
 Release publication validates that the tag equals the package version, without
 a `v` prefix. Run `node --test .github/scripts/release-artifacts.test.mjs` for
 verification tests; no publishing credentials are needed.
+
+## npm trusted publishing
+
+To enable npm publishing through GitHub Actions, configure a trusted publisher
+for `@criticalmanufacturing/portal` on npmjs.com. Set the organization to
+`criticalmanufacturing`, the repository to `portal-sdk`, and the workflow
+filename to `npm-publish.yml`. Leave the environment field empty. Enable both
+**Allow npm publish** and **Allow npm dist-tag**.

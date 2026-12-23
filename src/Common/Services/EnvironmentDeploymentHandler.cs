@@ -44,7 +44,7 @@ public class EnvironmentDeploymentHandler(
     }
 
     #endregion
-    public async Task Handle(bool interactive, CustomerEnvironment customerEnvironment, DeploymentTarget? deploymentTarget, DirectoryInfo outputDir, double? minutesTimeoutMainTask, double? minutesTimeoutToGetSomeMBMsg = null)
+    public async Task Handle(bool interactive, CustomerEnvironment customerEnvironment, DeploymentTarget? deploymentTarget, DirectoryInfo outputDir, double? minutesTimeoutMainTask, double? minutesTimeoutToGetSomeMBMsg = null, Func<Task> startDeployment = null, Func<Task<bool>> manualSwitchReady = null)
     {
         // assign the timeout of main task to deploy
         TimeSpan timeoutMainTask = minutesTimeoutMainTask > 0 ? TimeSpan.FromMinutes(minutesTimeoutMainTask.Value) : TimeSpan.FromHours(6); // same timeout as RING (6 hours)
@@ -80,7 +80,14 @@ public class EnvironmentDeploymentHandler(
         else
         {
             session.LogInformation($"Starting deployment of environment {customerEnvironment.Name}...");
-            await startDeploymentInput.StartDeploymentAsync(true);
+            if (startDeployment == null)
+            {
+                await startDeploymentInput.StartDeploymentAsync(true);
+            }
+            else
+            {
+                await startDeployment();
+            }
         }
 
         using (CancellationTokenSource cancellationTokenMainTask = new CancellationTokenSource(timeoutMainTask))
@@ -95,6 +102,8 @@ public class EnvironmentDeploymentHandler(
 
             CancellationTokenSource _cancellationTokenDeploymentQueued = new CancellationTokenSource(timeoutToGetSomeMBMessageTask);
             CancellationTokenSource compositeTokenSourceWithDeploymentQueued = CancellationTokenSource.CreateLinkedTokenSource(cancellationTokenMainTask.Token, cancellationTokenMBMessageReceived.Token, _cancellationTokenDeploymentQueued.Token);
+            bool manualSwitchReadyLogged = false;
+            DateTime nextManualSwitchReadinessCheck = DateTime.MinValue;
 
             await Task.Run(() => progressTracker.ShowLoadingIndicator(compositeTokenSourceWithDeploymentQueued.Token));
 
@@ -107,6 +116,16 @@ public class EnvironmentDeploymentHandler(
                 }
 
                 session.LogPendingMessages();
+
+                if (!manualSwitchReadyLogged && manualSwitchReady != null && DateTime.UtcNow >= nextManualSwitchReadinessCheck)
+                {
+                    nextManualSwitchReadinessCheck = DateTime.UtcNow.AddSeconds(2);
+                    if (await manualSwitchReady())
+                    {
+                        session.LogInformation("Green is ready for manual Blue/Green switch; waiting for an explicit switch request...");
+                        manualSwitchReadyLogged = true;
+                    }
+                }
 
                 try
                 {

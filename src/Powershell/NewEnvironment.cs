@@ -55,6 +55,9 @@ namespace Cmf.CustomerPortal.Sdk.Powershell
         [Parameter(Position = 4, HelpMessage = Resources.DeploymentTerminateOtherVersionsRemoveVolumesHelp)]
         public SwitchParameter TerminateOtherVersionsRemoveVolumes;
 
+        [Parameter(HelpMessage = Resources.DeploymentBlueGreenHelp)]
+        public SwitchParameter BlueGreen;
+
         protected override IEnumerable<IParameterExtension> ExtendWithRange()
         {
             List<IParameterExtension> parameterExtensions = new List<IParameterExtension>();
@@ -77,7 +80,7 @@ namespace Cmf.CustomerPortal.Sdk.Powershell
                (DeploymentTarget)CommonParametersExtension.GetValue("DeploymentTargetName"), (DirectoryInfo)CommonParametersExtension.GetValue("OutputDir"),
                 ReplaceTokensExtension.GetTokens(), Interactive.ToBool(), (string)CommonParametersExtension.GetValue("CustomerInfrastructureName"),
                 (string)CommonParametersExtension.GetValue("Description"), TerminateOtherVersions.ToBool(), false,
-                 DeploymentTimeoutMinutes, DeploymentTimeoutMinutesToGetSomeMBMsg, TerminateOtherVersionsRemove.ToBool(), TerminateOtherVersionsRemoveVolumes.ToBool());
+                 DeploymentTimeoutMinutes, DeploymentTimeoutMinutesToGetSomeMBMsg, TerminateOtherVersionsRemove.ToBool(), TerminateOtherVersionsRemoveVolumes.ToBool(), BlueGreen.ToBool());
         }
     }
 }

@@ -1,5 +1,7 @@
 ﻿using Cmf.CustomerPortal.BusinessObjects;
+using Cmf.CustomerPortal.Orchestration.CustomerEnvironmentManagement.OutputObjects;
 using Cmf.Foundation.BusinessObjects;
+using System;
 using System.Threading.Tasks;
 
 namespace Cmf.CustomerPortal.Sdk.Common.Services;
@@ -79,4 +81,14 @@ public interface ICustomerEnvironmentServices
     /// <param name="undeploy">Controls if the undeploy operation should be performed.</param>
     /// <returns></returns>
     Task TerminateOtherVersions(CustomerEnvironment customerEnvironment, bool terminateOtherVersionsRemove, bool terminateOtherVersionsRemoveVolumes, bool undeploy);
+
+    Task<PrepareBlueGreenInstallationOutput> PrepareBlueGreenInstallation(long customerEnvironmentId, long sourceVersionId, Guid requestId);
+
+    Task<DeployBlueGreenCandidateOutput> DeployBlueGreenCandidate(CustomerEnvironment customerEnvironment);
+
+    Task<GetBlueGreenSwitchStatusOutput> GetBlueGreenSwitchStatus(long customerEnvironmentId);
+
+    Task<StartBlueGreenSwitchOutput> StartBlueGreenSwitch(long customerEnvironmentId, Guid requestId, bool resume);
+
+    Task<GetBlueGreenInstallationStateOutput> GetBlueGreenInstallationState(long customerEnvironmentId, bool includeCandidates);
 }

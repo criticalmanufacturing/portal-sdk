@@ -74,7 +74,7 @@ public class GetDeploymentPackageHandlerTests
     {
         // Arrange
         _customerPortalClientMock.Setup(c => c.GetObjectByName<DeploymentPackage>(PackageName, 0))
-            .ThrowsAsync(new CmfFaultException("action", new CmfFaultCode("Db20001", null), null, "not found"));
+            .ThrowsAsync(new CmfFaultException("action", new CmfFaultCode("Db20001", null), null, "not found", []));
 
         // Act
         var exception = await Assert.ThrowsAsync<NotFoundException>(() => _handler.Run(PackageName));
@@ -88,7 +88,7 @@ public class GetDeploymentPackageHandlerTests
     {
         // Arrange
         _customerPortalClientMock.Setup(c => c.GetObjectByName<DeploymentPackage>(PackageName, 0))
-            .ThrowsAsync(new CmfFaultException("action", new CmfFaultCode("Other", null), null, "failure"));
+            .ThrowsAsync(new CmfFaultException("action", new CmfFaultCode("Other", null), null, "failure", []));
 
         // Act & Assert
         var exception = await Assert.ThrowsAsync<CmfFaultException>(() => _handler.Run(PackageName));

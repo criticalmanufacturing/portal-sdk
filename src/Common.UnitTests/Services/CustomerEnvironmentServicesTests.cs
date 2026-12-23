@@ -460,7 +460,7 @@ public class CustomerEnvironmentServicesTests
     {
         // Arrange
         _customerPortalClientMock.Setup(c => c.GetObjectByName<CustomerEnvironment>("env", 0))
-            .ThrowsAsync(new CmfFaultException("action", new CmfFaultCode("Db20001", null), null, "not found"));
+            .ThrowsAsync(new CmfFaultException("action", new CmfFaultCode("Db20001", null), null, "not found", []));
 
         // Act
         var exception = await Assert.ThrowsAsync<NotFoundException>(() => _services.GetCustomerEnvironmentVersion("env", null));

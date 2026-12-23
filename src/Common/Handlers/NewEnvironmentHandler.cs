@@ -18,7 +18,8 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
         IEnvironmentUtilities newEnvironmentUtilities,
         IEnvironmentDeploymentHandler environmentDeploymentHandler,
         ICustomerEnvironmentServices customerEnvironmentServices,
-        ILicenseServices licenseService)
+        ILicenseServices licenseService,
+        BlueGreenEnvironmentHandler blueGreenEnvironmentHandler = null)
         : AbstractHandler(session, true)
     {
 
@@ -40,11 +41,18 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
             double? minutesTimeoutMainTask,
             double? minutesTimeoutToGetSomeMBMsg,
             bool terminateOtherVersionsRemove,
-            bool terminateOtherVersionsRemoveVolumes
+            bool terminateOtherVersionsRemoveVolumes,
+            bool blueGreen = false
         )
         {
             // login
             await EnsureLogin();
+
+            if (blueGreen)
+            {
+                await blueGreenEnvironmentHandler.Run(name, minutesTimeoutMainTask, minutesTimeoutToGetSomeMBMsg);
+                return;
+            }
 
             // build name and parameters if needed
             if (string.IsNullOrWhiteSpace(name))

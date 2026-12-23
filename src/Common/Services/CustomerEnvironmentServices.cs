@@ -1,5 +1,6 @@
 ﻿using Cmf.CustomerPortal.BusinessObjects;
 using Cmf.CustomerPortal.Orchestration.CustomerEnvironmentManagement.InputObjects;
+using Cmf.CustomerPortal.Orchestration.CustomerEnvironmentManagement.OutputObjects;
 using Cmf.CustomerPortal.Sdk.Common.Extensions;
 using Cmf.Foundation.BusinessObjects;
 using Cmf.Foundation.BusinessObjects.QueryObject;
@@ -373,4 +374,38 @@ internal class CustomerEnvironmentServices(
             return null;
         }
     }
+    public async Task<PrepareBlueGreenInstallationOutput> PrepareBlueGreenInstallation(long customerEnvironmentId, long sourceVersionId, Guid requestId)
+        => await new PrepareBlueGreenInstallationInput
+        {
+            CustomerEnvironmentId = customerEnvironmentId,
+            SourceVersionId = sourceVersionId,
+            RequestId = requestId
+        }.PrepareBlueGreenInstallationAsync(true);
+
+    public async Task<DeployBlueGreenCandidateOutput> DeployBlueGreenCandidate(CustomerEnvironment customerEnvironment)
+        => await new DeployBlueGreenCandidateInput
+        {
+            CustomerEnvironment = customerEnvironment
+        }.DeployBlueGreenCandidateAsync(true);
+
+    public async Task<GetBlueGreenSwitchStatusOutput> GetBlueGreenSwitchStatus(long customerEnvironmentId)
+        => await new GetBlueGreenSwitchStatusInput
+        {
+            CustomerEnvironmentId = customerEnvironmentId
+        }.GetBlueGreenSwitchStatusAsync(true);
+
+    public async Task<StartBlueGreenSwitchOutput> StartBlueGreenSwitch(long customerEnvironmentId, Guid requestId, bool resume)
+        => await new StartBlueGreenSwitchInput
+        {
+            CustomerEnvironmentId = customerEnvironmentId,
+            RequestId = requestId,
+            Resume = resume
+        }.StartBlueGreenSwitchAsync(true);
+
+    public async Task<GetBlueGreenInstallationStateOutput> GetBlueGreenInstallationState(long customerEnvironmentId, bool includeCandidates)
+        => await new GetBlueGreenInstallationStateInput
+        {
+            CustomerEnvironmentId = customerEnvironmentId,
+            IncludeCandidates = includeCandidates
+        }.GetBlueGreenInstallationStateAsync(true);
 }

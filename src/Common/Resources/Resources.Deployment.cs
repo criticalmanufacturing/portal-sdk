@@ -21,6 +21,8 @@ public static partial class Resources
     public const string DeploymentTimeoutMinutesToGetSomeMBMessageHelp = "Timeout, in minutes, that the SDK client waits to receive any message from the portal via Message Bus. The default is 30 minutes.";
     public const string DeploymentTerminateOtherVersionsRemoveHelp = "Flag that controls if the deployments of the versions of the Customer Environment that will be terminated should be removed. Requires the terminateOtherVersions flag.";
     public const string DeploymentTerminateOtherVersionsRemoveVolumesHelp = "Flag that controls if the volumes of the versions of the Customer Environment that will be terminated should be removed. Requires the terminateOtherVersions and terminateOtherVersionsRemove flags.";
+    public const string DeploymentBlueGreenHelp = "Prepare and deploy a Green version, stopping when it is ready for an explicit Blue/Green switch.";
+    public const string BlueGreenSwitchResumeHelp = "Resume a previously interrupted Blue/Green switch instead of starting a new one.";
 
     public const string UndeploymentForceHelp = "Flag that controls if the confirmation message on whether to proceed with undeployment is skipped.";
 }

@@ -9,6 +9,7 @@ using Cmf.CustomerPortal.Sdk.Console.Commands.Healthcheck;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Logs;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Publish;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Undeploy;
+using Cmf.CustomerPortal.Sdk.Console.Commands.Switch;
 using System.CommandLine;
 
 namespace Console.UnitTests;
@@ -54,6 +55,8 @@ public class VerbNounCommandTests(CommandLineFixture fixture) : IClassFixture<Co
         { "logs env my-env --output \"{dir}\" --type installation", typeof(LogsEnvironmentCommand) },
         { "logs env my-env -f json -o logs.json", typeof(LogsEnvironmentCommand) },
         { "logs environment my-env --format Table", typeof(LogsEnvironmentCommand) },
+        { "switch env my-env", typeof(SwitchEnvironmentCommand) },
+        { "switch environment my-env --resume", typeof(SwitchEnvironmentCommand) },
     };
 
     [Theory]
@@ -84,6 +87,7 @@ public class VerbNounCommandTests(CommandLineFixture fixture) : IClassFixture<Co
     [InlineData("get deploymentpackage my-package:1.0.0", "name", "my-package:1.0.0")]
     [InlineData("get deploymentpackage @criticalmanufacturing\\mes:12.0.0", "name", "@criticalmanufacturing\\mes:12.0.0")]
     [InlineData("logs env my-env", "name", "my-env")]
+    [InlineData("switch env my-env", "name", "my-env")]
     public void CommandLine_ReadsNameFromPositionalArgument(string commandLine, string argumentName, string expectedName)
     {
         // Act

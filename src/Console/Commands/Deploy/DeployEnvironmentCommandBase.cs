@@ -1,4 +1,5 @@
 using Cmf.CustomerPortal.Sdk.Common.Handlers;
+using Cmf.CustomerPortal.Sdk.Common;
 using Cmf.CustomerPortal.Sdk.Console.Base;
 using Cmf.CustomerPortal.Sdk.Console.Extensions;
 using System.CommandLine;
@@ -13,6 +14,7 @@ namespace Cmf.CustomerPortal.Sdk.Console.Commands.Deploy
     abstract class DeployEnvironmentCommandBase : BaseCommand
     {
         private readonly bool isInfrastructureAgent;
+        private readonly Option<bool> blueGreenOption = new("--blue-green") { Description = Resources.DeploymentBlueGreenHelp };
 
         protected ReplaceTokensExtension ReplaceTokens { get; }
 
@@ -38,6 +40,7 @@ namespace Cmf.CustomerPortal.Sdk.Console.Commands.Deploy
             if (!isInfrastructureAgent)
             {
                 PackageOptions = Use(new EnvironmentPackageOptionsExtension());
+                Options.Add(blueGreenOption);
             }
             DeploymentOptions = Use(new DeploymentOptionsExtension());
 
@@ -73,7 +76,8 @@ namespace Cmf.CustomerPortal.Sdk.Console.Commands.Deploy
                 parseResult.GetValue(DeploymentOptions.DeploymentTimeoutMinutes),
                 parseResult.GetValue(DeploymentOptions.DeploymentTimeoutMinutesToGetSomeMBMsg),
                 parseResult.GetValue(DeploymentOptions.TerminateOtherVersionsRemove),
-                parseResult.GetValue(DeploymentOptions.TerminateOtherVersionsRemoveVolumes));
+                parseResult.GetValue(DeploymentOptions.TerminateOtherVersionsRemoveVolumes),
+                !isInfrastructureAgent && parseResult.GetValue(blueGreenOption));
         }
     }
 }

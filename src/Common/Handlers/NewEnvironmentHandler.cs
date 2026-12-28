@@ -48,9 +48,16 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
             // login
             await EnsureLogin();
 
+            string? rawParameters = null;
+            if (parameters != null)
+            {
+                rawParameters = await fileSystem.File.ReadAllTextAsync(parameters.FullName);
+                rawParameters = await Utils.ReplaceTokens(Session, rawParameters, replaceTokens, true);
+            }
+
             if (blueGreen)
             {
-                await blueGreenEnvironmentHandler.Run(name, minutesTimeoutMainTask, minutesTimeoutToGetSomeMBMsg);
+                await blueGreenEnvironmentHandler.Run(name, minutesTimeoutMainTask, minutesTimeoutToGetSomeMBMsg, rawParameters);
                 return;
             }
 
@@ -61,14 +68,6 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
                 var baselineTicks = new DateTime(2021, 1, 1).Ticks;
                 var diffTicks = DateTime.Now.Ticks - baselineTicks;
                 name = "env-" + diffTicks.ToString("x") + new Random().Next(0, 100);
-            }
-
-            string rawParameters = null;
-
-            if (parameters != null)
-            {
-                rawParameters = await fileSystem.File.ReadAllTextAsync(parameters.FullName);
-                rawParameters = await Utils.ReplaceTokens(Session, rawParameters, replaceTokens, true);
             }
 
             Session.LogInformation($"Checking if customer environment {name} exists...");

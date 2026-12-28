@@ -22,6 +22,7 @@ public class VerbNounCommandTests(CommandLineFixture fixture) : IClassFixture<Co
     public static TheoryData<string, Type> CommandLines => new()
     {
         { "deploy env", typeof(DeployEnvironmentCommand) },
+        { "deploy env blue --blue-green -params \"{file}\"", typeof(DeployEnvironmentCommand) },
         { "deploy env my-env -params \"{file}\" -lic \"L1,L2\" -s site -pck package -trg dockerswarm --replace-tokens A=1 B=2", typeof(DeployEnvironmentCommand) },
         { "deploy environment my-env -ci infra -d desc -type Staging -o \"{dir}\" -i -tov -tovr -tovrv -to 10 -tombm 5", typeof(DeployEnvironmentCommand) },
         { "deploy agent", typeof(DeployAgentCommand) },

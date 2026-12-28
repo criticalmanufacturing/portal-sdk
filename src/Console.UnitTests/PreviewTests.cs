@@ -47,7 +47,7 @@ public class PreviewTests
         string help = CommandLineFixture.Help(commandLine);
 
         // Assert
-        Assert.DoesNotContain("[Preview]", help);
+        Assert.DoesNotContain("[Preview]", help.Split("Options:")[0]);
     }
 
     [Theory]

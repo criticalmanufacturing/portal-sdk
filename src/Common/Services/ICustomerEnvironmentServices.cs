@@ -82,6 +82,11 @@ public interface ICustomerEnvironmentServices
     /// <returns></returns>
     Task TerminateOtherVersions(CustomerEnvironment customerEnvironment, bool terminateOtherVersionsRemove, bool terminateOtherVersionsRemoveVolumes, bool undeploy);
 
+    /// <summary>Resolves the deployed Blue source and checks whether Green can be prepared.</summary>
+    /// <param name="customerEnvironmentId">The environment version used to locate the pair.</param>
+    /// <returns>The active source version ID or the reason preparation is unavailable.</returns>
+    Task<PreviewBlueGreenInstallationOutput> PreviewBlueGreenInstallation(long customerEnvironmentId);
+
     Task<PrepareBlueGreenInstallationOutput> PrepareBlueGreenInstallation(long customerEnvironmentId, long sourceVersionId, Guid requestId);
 
     Task<DeployBlueGreenCandidateOutput> DeployBlueGreenCandidate(CustomerEnvironment customerEnvironment);

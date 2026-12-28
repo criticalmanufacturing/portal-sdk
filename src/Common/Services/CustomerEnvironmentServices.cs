@@ -374,6 +374,14 @@ internal class CustomerEnvironmentServices(
             return null;
         }
     }
+
+    /// <inheritdoc/>
+    public Task<PreviewBlueGreenInstallationOutput> PreviewBlueGreenInstallation(long customerEnvironmentId)
+        => new PreviewBlueGreenInstallationInput
+        {
+            CustomerEnvironmentId = customerEnvironmentId
+        }.PreviewBlueGreenInstallationAsync(true);
+
     public async Task<PrepareBlueGreenInstallationOutput> PrepareBlueGreenInstallation(long customerEnvironmentId, long sourceVersionId, Guid requestId)
         => await new PrepareBlueGreenInstallationInput
         {

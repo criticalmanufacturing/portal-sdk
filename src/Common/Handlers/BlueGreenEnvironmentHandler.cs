@@ -1,6 +1,5 @@
 using Cmf.CustomerPortal.BusinessObjects;
 using Cmf.CustomerPortal.Orchestration.CustomerEnvironmentManagement.OutputObjects;
-using Cmf.CustomerPortal.Sdk.Common.Extensions;
 using Cmf.CustomerPortal.Sdk.Common.Services;
 using Cmf.Foundation.Common.Base;
 using System;
@@ -19,18 +18,28 @@ public class BlueGreenEnvironmentHandler(
     {
         await EnsureLogin();
 
-        CustomerEnvironment blue = await customerEnvironmentServices.GetCustomerEnvironment(name)
+        CustomerEnvironment environment = await customerEnvironmentServices.GetCustomerEnvironment(name)
             ?? throw new NotFoundException(string.Format(Resources.EnvironmentNotFoundMessage, name));
 
-        Session.LogInformation($"Preparing a Blue/Green candidate for {blue.Name} {blue.DescribeVersion()}...");
+        var preview = await customerEnvironmentServices.PreviewBlueGreenInstallation(environment.Id);
+        if (!string.IsNullOrWhiteSpace(preview?.UnavailableReason))
+        {
+            throw new InvalidOperationException(preview.UnavailableReason);
+        }
+        if (!long.TryParse(preview?.SourceVersionId, out long sourceVersionId) || sourceVersionId <= 0)
+        {
+            throw new InvalidOperationException($"Portal did not return a valid active Blue version for {name}.");
+        }
+
+        Session.LogInformation($"Preparing a Green candidate for {name} from active Blue version Id {sourceVersionId}...");
         PrepareBlueGreenInstallationOutput prepared = await customerEnvironmentServices.PrepareBlueGreenInstallation(
-            blue.Id,
-            blue.Id,
+            environment.Id,
+            sourceVersionId,
             Guid.NewGuid());
 
         long candidateId = long.Parse(prepared.VersionId);
         CustomerEnvironment green = await customerPortalClient.GetCustomerEnvironmentById(candidateId);
-        if (green.Id != candidateId || green.Id == blue.Id || green.Status != DeploymentStatus.NotDeployed)
+        if (green.Id != candidateId || green.Id == sourceVersionId || green.Id == environment.Id || green.Status != DeploymentStatus.NotDeployed)
         {
             throw new InvalidOperationException($"Expected an undeployed Green candidate with Id {candidateId} for {name}.");
         }

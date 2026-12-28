@@ -95,7 +95,6 @@ namespace Cmf.CustomerPortal.Sdk.Common
                 {
                     HostAddress = Configuration["ClientConfiguration:HostAddress"],
                     ClientTenantName = Configuration["ClientConfiguration:ClientTenantName"],
-                    IsUsingLoadBalancer = bool.Parse(Configuration["ClientConfiguration:IsUsingLoadBalancer"]),
                     ClientId = Configuration["ClientConfiguration:ClientId"],
                     UseSsl = bool.Parse(Configuration["ClientConfiguration:UseSsl"]),
                     SecurityAccessToken = token,

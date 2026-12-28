@@ -21,6 +21,8 @@ You can get the tool from the Releases section in GitHub, from npm using `npm in
 
 Below we will provide documentation on each version's usage and commands. This documentation provides the same information as the documentation built-in to the tools themselves. The way to access it depends on the version used but will be explained appropriately below. Since the information is the same here in this README and on the tools themselves you can decide to use whichever you prefer without the fear of missing out on any information.
 
+Live deployment and undeployment logs use the Portal 12 MessageBus. The SDK discovers `services.message_bus` at `/.well-known/criticalmanufacturing-configuration` on the configured portal and uses the portal session for authentication. LocalDev needs no separate MessageBus URL.
+
 ## Console
 
 - If you downloaded the zip from the Releases section, you just need to run the executable `cmf-portal.exe` with a valid command and/or option(s).

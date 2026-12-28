@@ -14,19 +14,20 @@
     <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.8" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.8" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.8" />
-    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.18.0" />
     <PackageReference Include="TestableIO.System.IO.Abstractions.Wrappers" Version="22.1.1"/>
 
     <!-- Runtime-only deps for Cmf.LightBusinessObjects.dll -->
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.18.0" ExcludeAssets="compile" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.18.0" ExcludeAssets="compile" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="1.15.1" ExcludeAssets="compile" />
+    <PackageReference Include="Polly.Core" Version="8.7.0" ExcludeAssets="compile" />
+    <PackageReference Include="Portable.BouncyCastle" Version="1.9.0" ExcludeAssets="compile" />
     <PackageReference Include="Microsoft.AspNet.WebApi.Client" Version="6.0.0" ExcludeAssets="compile" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" ExcludeAssets="compile" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="Cmf.LightBusinessObjects">
       <HintPath>libs\Cmf.LightBusinessObjects.dll</HintPath>
-    </Reference>
-    <Reference Include="Cmf.LoadBalancing">
-      <HintPath>libs\Cmf.LoadBalancing.dll</HintPath>
     </Reference>
     <Reference Include="Cmf.MessageBus.Client">
       <HintPath>libs\Cmf.MessageBus.Client.dll</HintPath>

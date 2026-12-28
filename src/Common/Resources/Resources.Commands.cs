@@ -34,6 +34,7 @@ public static partial class Resources
     public const string NounGetDeploymentPackageHelp = "[Preview] Shows the details of a Deployment Package";
     public const string NounLogsEnvironmentHelp = "[Preview] Shows the installation and termination logs of a Customer Environment, or of one of its versions";
     public const string NounSwitchEnvironmentHelp = "Starts or resumes the Blue/Green switch for a Customer Environment";
+    public const string SwitchEnvironmentPreview = "[Preview] 'switch env' is a preview: its options and output may change in a future version.";
 
     public const string ArgEnvironmentNameHelp = "Name of the Customer Environment. A name is generated when omitted";
     public const string ArgAgentNameHelp = "Name of the Infrastructure Agent. A name is generated when omitted";

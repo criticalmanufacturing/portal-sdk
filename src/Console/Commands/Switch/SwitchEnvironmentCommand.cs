@@ -19,6 +19,8 @@ class SwitchEnvironmentCommand : BaseCommand
         SetAction(SwitchEnvironment);
     }
 
+    public override string PreviewMessage => Resources.SwitchEnvironmentPreview;
+
     private async Task SwitchEnvironment(ParseResult parseResult)
     {
         CreateSession(parseResult);

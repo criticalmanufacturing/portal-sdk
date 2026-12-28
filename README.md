@@ -29,7 +29,7 @@ Existing `ClientConfiguration__HostAddress` overrides take precedence over `Envi
 
 ### Updating the bundled portal clients
 
-From a trusted CustomerPortal checkout with the v12 host built and LBOs generated, run `./sync-portal-libs.ps1 -CustomerPortalRoot ../CustomerPortal` in PowerShell 7. The default is a read-only comparison. Add `-Update` to copy only changed client DLLs from `Implementation/Libs/LBOs/Biz` and `tools/app`. Run the comparison again, check the dependency changes in `src/Common/Common.csproj`, then build and test the solution before committing the binaries together.
+Update `src/Common/libs` manually. Use a reviewed Product 12 client from CustomerPortal's `development` branch or an approved release artifact, never a feature branch's generated LBOs. Verify the source commit and compare the DLL hashes before committing: different API surfaces can have the same assembly version. Review runtime dependencies in `src/Common/Common.csproj` and run the solution tests.
 
 After restoring the solution, run `pwsh -NoProfile -File .github/scripts/test-portal-packages.ps1` to publish both entry points, verify the client dependencies and smoke-test CLI help and module import without signing in.
 

@@ -85,15 +85,14 @@ namespace Cmf.CustomerPortal.Sdk.Common
             CustomerEnvironment environment
         )
         {
-            string? hostAddress = session.Configuration?["ClientConfiguration:HostAddress"];
-            if (string.IsNullOrWhiteSpace(hostAddress))
+            var endpoint = PortalEndpoint.Find(session.Configuration);
+            if (endpoint == null)
             {
                 return;
             }
 
-            string scheme = bool.TryParse(session.Configuration["ClientConfiguration:UseSsl"], out bool useSsl) && useSsl ? "https" : "http";
             session.LogInformation(
-                $"{description} {scheme}://{hostAddress}/Entity/CustomerEnvironment/{environment.Id}/View/Installation"
+                $"{description} {endpoint}Entity/CustomerEnvironment/{environment.Id}/View/Installation"
             );
         }
 

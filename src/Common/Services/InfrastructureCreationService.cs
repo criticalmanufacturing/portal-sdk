@@ -1,7 +1,6 @@
 ﻿using Cmf.CustomerPortal.BusinessObjects;
 using Cmf.CustomerPortal.Orchestration.CustomerEnvironmentManagement.InputObjects;
 using Cmf.Foundation.Security;
-using Cmf.LightBusinessObjects.Infrastructure;
 using Cmf.LightBusinessObjects.Infrastructure.Errors;
 using System;
 using System.Linq;
@@ -130,7 +129,7 @@ namespace Cmf.CustomerPortal.Sdk.Common.Services
         /// <returns></returns>
         public static string GetInfrastructureUrl(ISession session, CustomerInfrastructure customerInfrastructure)
         {
-            string infrastructureUrl = $"{(ClientConfigurationProvider.ClientConfiguration.UseSsl ? "https" : "http")}://{ClientConfigurationProvider.ClientConfiguration.HostAddress}/Entity/CustomerInfrastructure/{customerInfrastructure.Id}";
+            string infrastructureUrl = $"{PortalEndpoint.Resolve(session.Configuration)}Entity/CustomerInfrastructure/{customerInfrastructure.Id}";
             session.LogInformation($"CustomerInfrastructure {customerInfrastructure.Name} accessible at {infrastructureUrl}");
             return infrastructureUrl;
         }

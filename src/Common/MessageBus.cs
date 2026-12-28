@@ -101,15 +101,14 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
 
             session.LogDebug($"Configuring message bus...");
 
-            var useSsl = bool.Parse(session.Configuration["ClientConfiguration:UseSsl"]!);
-            var host = session.Configuration["ClientConfiguration:HostAddress"];
+            var endpoint = PortalEndpoint.Resolve(session.Configuration);
             var discovery = new GetEnvironmentWellKnownConfigurationInput
             {
-                EnvironmentUrl = $"{(useSsl ? "https" : "http")}://{host}"
+                EnvironmentUrl = endpoint.AbsoluteUri
             };
             var environment = await discovery.GetEnvironmentWellKnownConfigurationAsync(cancellationToken);
             var authProvider = await ClientConfigurationProvider.DiscoverAuthProviderAsync(cancellationToken);
-            var messageBus = new Transport(CreateTransportConfig(environment.Services?.MessageBus, useSsl, authProvider));
+            var messageBus = new Transport(CreateTransportConfig(environment.Services?.MessageBus, endpoint.Scheme == Uri.UriSchemeHttps, authProvider));
             await ConnectMessageBusAsync(messageBus, TimeSpan.FromSeconds(15), forUndeploy, cancellationToken);
             var adapter = new MessageBusTransportAdapter(messageBus);
             if (forUndeploy)

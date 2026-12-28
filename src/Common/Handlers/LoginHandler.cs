@@ -1,7 +1,9 @@
 ﻿using System.Threading.Tasks;
 
 using Cmf.LightBusinessObjects.Infrastructure;
+using Cmf.LightBusinessObjects.Infrastructure.Security.Common;
 using Cmf.LightBusinessObjects.Infrastructure.Security.Providers;
+using Cmf.Proxy.LightweightBusinessObjects;
 using System;
 using System.Net.Http;
 using System.Threading;
@@ -15,12 +17,24 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
 
         /// <summary>Creates a login handler for the current portal.</summary>
         /// <param name="session">Session that stores the credential.</param>
-        public LoginHandler(ISession session) : this(session, ClientConfigurationProvider.CreateAuthProviderAsync) { }
+        public LoginHandler(ISession session) : this(session, CreateInteractiveProviderAsync) { }
 
         internal LoginHandler(ISession session, Func<ClientConfiguration, HttpClient, CancellationToken, Task<IAuthProvider>> createProvider)
             : base(session ?? throw new ArgumentNullException(nameof(session)), false)
         {
             _createProvider = createProvider ?? throw new ArgumentNullException(nameof(createProvider));
+        }
+
+        private static async Task<IAuthProvider> CreateInteractiveProviderAsync(
+            ClientConfiguration configuration, HttpClient httpClient, CancellationToken cancellationToken)
+        {
+            var oidcUrl = await configuration.Connection.ResolveOidcDiscoveryUrl(httpClient, cancellationToken);
+            var discovery = new SecurityPortalWellKnownConfigurationClient(httpClient, oidcUrl);
+            return new SecurityPortalInteractiveProvider(httpClient, new SecurityPortalConfiguration
+            {
+                ClientId = configuration.Authentication.ClientId,
+                WellKnownConfiguration = await discovery.GetConfigurationAsync(cancellationToken)
+            });
         }
 
         /// <summary>Signs in interactively when no token is supplied.</summary>

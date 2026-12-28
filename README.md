@@ -31,6 +31,8 @@ Existing `ClientConfiguration__HostAddress` overrides take precedence over `Envi
 
 From a trusted CustomerPortal checkout with the v12 host built and LBOs generated, run `./sync-portal-libs.ps1 -CustomerPortalRoot ../CustomerPortal` in PowerShell 7. The default is a read-only comparison. Add `-Update` to copy only changed client DLLs from `Implementation/Libs/LBOs/Biz` and `tools/app`. Run the comparison again, check the dependency changes in `src/Common/Common.csproj`, then build and test the solution before committing the binaries together.
 
+After restoring the solution, run `pwsh -NoProfile -File .github/scripts/test-portal-packages.ps1` to publish both entry points, verify the client dependencies and smoke-test CLI help and module import without signing in.
+
 ## Console
 
 - If you downloaded the zip from the Releases section, you just need to run the executable `cmf-portal.exe` with a valid command and/or option(s).

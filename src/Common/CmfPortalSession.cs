@@ -91,20 +91,12 @@ namespace Cmf.CustomerPortal.Sdk.Common
             // Create the provider configuration function
             ClientConfigurationProvider.ConfigurationFactory = () =>
             {
-                ClientConfiguration clientConfiguration = new ClientConfiguration()
-                {
-                    HostAddress = Configuration["ClientConfiguration:HostAddress"],
-                    ClientTenantName = Configuration["ClientConfiguration:ClientTenantName"],
-                    ClientId = Configuration["ClientConfiguration:ClientId"],
-                    UseSsl = bool.Parse(Configuration["ClientConfiguration:UseSsl"]),
-                    SecurityAccessToken = token,
-                    SecurityPortalBaseAddress = new Uri(Configuration["ClientConfiguration:SecurityPortalBaseAddress"])
-                };
+                var clientConfiguration = CreateClientConfiguration(Configuration, token);
 
                 clientConfiguration.TokenProviderUpdated += (object sender, IAuthProvider authProvider) =>
                 {
                     // save access token in the session
-                    if (token == null)
+                    if (string.IsNullOrWhiteSpace(token))
                     {
                         Token = authProvider.RefreshToken;
                     }
@@ -112,6 +104,21 @@ namespace Cmf.CustomerPortal.Sdk.Common
 
                 return clientConfiguration;
             };
+        }
+
+        internal static ClientConfiguration CreateClientConfiguration(IConfiguration configuration, string? token)
+        {
+            ArgumentNullException.ThrowIfNull(configuration);
+            var address = PortalEndpoint.Resolve(configuration).AbsoluteUri;
+            var clientId = configuration["ClientConfiguration:ClientId"];
+            if (string.IsNullOrWhiteSpace(clientId))
+            {
+                throw new InvalidOperationException("Configure ClientConfiguration:ClientId for the portal.");
+            }
+
+            return string.IsNullOrWhiteSpace(token)
+                ? ClientConfiguration.ForInteractive(address, clientId)
+                : ClientConfiguration.ForPersonalAccessToken(address, clientId, token);
         }
 
         /// <summary>

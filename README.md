@@ -21,7 +21,11 @@ You can get the tool from the Releases section in GitHub, from npm using `npm in
 
 Below we will provide documentation on each version's usage and commands. This documentation provides the same information as the documentation built-in to the tools themselves. The way to access it depends on the version used but will be explained appropriately below. Since the information is the same here in this README and on the tools themselves you can decide to use whichever you prefer without the fear of missing out on any information.
 
-Live deployment and undeployment logs use the Portal 12 MessageBus. The SDK discovers `services.message_bus` at `/.well-known/criticalmanufacturing-configuration` on the configured portal and uses the portal session for authentication. LocalDev needs no separate MessageBus URL.
+### Portal 12 connection settings
+
+Both entry points use `ClientConfiguration:EnvironmentUrl` and `ClientConfiguration:ClientId`. The SDK discovers the API, sign-in and MessageBus endpoints at `/.well-known/criticalmanufacturing-configuration`. For LocalDev, set `$env:ClientConfiguration__EnvironmentUrl = 'http://localhost:8080'` before starting the CLI or importing the PowerShell module. Use credentials for that environment. Start a fresh PowerShell process when switching portals because the LBO client caches its connection.
+
+Existing `ClientConfiguration__HostAddress` overrides take precedence over `EnvironmentUrl` and use `ClientConfiguration__UseSsl` (default `true`). Remove both legacy overrides before switching to `EnvironmentUrl`. Tenant, security portal and load balancer settings are no longer used. No separate MessageBus URL is needed.
 
 ## Console
 

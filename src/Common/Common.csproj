@@ -26,9 +26,6 @@
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" ExcludeAssets="compile" />
   </ItemGroup>
   <ItemGroup>
-    <Reference Include="Cmf.LightBusinessObjects">
-      <HintPath>libs\Cmf.LightBusinessObjects.dll</HintPath>
-    </Reference>
     <Reference Include="Cmf.MessageBus.Client">
       <HintPath>libs\Cmf.MessageBus.Client.dll</HintPath>
     </Reference>

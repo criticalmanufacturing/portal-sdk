@@ -1,0 +1,7 @@
+<Project>
+  <ItemGroup>
+    <Reference Include="Cmf.LightBusinessObjects">
+      <HintPath>$(MSBuildThisFileDirectory)Common/libs/Cmf.LightBusinessObjects.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

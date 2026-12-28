@@ -1,9 +1,9 @@
 ﻿using System;
-using System.IdentityModel.Tokens.Jwt;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using Cmf.Foundation.BusinessOrchestration.ApplicationSettingManagement.InputObjects;
+using Cmf.LightBusinessObjects.Infrastructure;
+using Cmf.LightBusinessObjects.Infrastructure.Security.Providers;
+using Cmf.Proxy.LightweightBusinessObjects;
 using Cmf.MessageBus;
 using Cmf.MessageBus.Client;
 using Cmf.CustomerPortal.Sdk.Common.Services;
@@ -58,7 +58,6 @@ internal interface IUndeployMessageBusClient
 public partial class CustomerPortalClient : IUndeployMessageBusClient
 {
     private readonly SemaphoreSlim _transportLock = new(1, 1);
-    private const string jwtTenantNameKey = "tenantName";
 
     private IMessageBusTransport? _transport;
     private IMessageBusTransport? _undeployTransport;
@@ -102,33 +101,15 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
 
             session.LogDebug($"Configuring message bus...");
 
-            // create new transport using the config
-            cancellationToken.ThrowIfCancellationRequested();
-            var applicationBootInformation =
-                await new GetApplicationBootInformationInput().GetApplicationBootInformationAsync(true).WaitAsync(cancellationToken);
-            var transportConfig = JsonSerializer.Deserialize<TransportConfig>(applicationBootInformation.TransportConfig);
-            if (transportConfig == null)
+            var endpoint = PortalEndpoint.Resolve(session.Configuration);
+            var discovery = new GetEnvironmentWellKnownConfigurationInput
             {
-                throw new InvalidOperationException("Failed to deserialize MessageBus transport configuration.");
-            }
-            
-            transportConfig.ApplicationName = "Customer Portal Client (PortalSDK)";
-            transportConfig.TenantName = new JwtSecurityTokenHandler()
-                .ReadJwtToken(applicationBootInformation.MessageBusToken).Payload[jwtTenantNameKey].ToString();
-            transportConfig.SecurityToken = applicationBootInformation.MessageBusToken;
-            Transport messageBus = new Transport(transportConfig);
-            messageBus.SetDataGroupToken(applicationBootInformation.MessageBusDataGroupsToken);
-
-            // The transport reuses its security token on every reconnect, so refresh it when the MessageBus rejects it
-            // TODO: once DevOps Center is updated to v12, the MessageBus uses the same access token as the LBOs, so it is
-            // enough to update the MessageBus security token with that same value, and MessageBusTokenRefresher can be dropped.
-            var tokenRefresher = new MessageBusTokenRefresher(session, FetchMessageBusTokens, tokens =>
-            {
-                messageBus.SetSecurityToken(tokens.SecurityToken);
-                messageBus.SetDataGroupToken(tokens.DataGroupsToken);
-            }, formatDiagnostic: forUndeploy ? UndeployLogRedactor.FormatStoredLog : null);
-
-            await ConnectMessageBusAsync(messageBus, tokenRefresher, TimeSpan.FromSeconds(15), forUndeploy, cancellationToken);
+                EnvironmentUrl = endpoint.AbsoluteUri
+            };
+            var environment = await discovery.GetEnvironmentWellKnownConfigurationAsync(cancellationToken);
+            var authProvider = await ClientConfigurationProvider.DiscoverAuthProviderAsync(cancellationToken);
+            var messageBus = new Transport(CreateTransportConfig(environment.Services?.MessageBus, endpoint.Scheme == Uri.UriSchemeHttps, authProvider));
+            await ConnectMessageBusAsync(messageBus, TimeSpan.FromSeconds(15), forUndeploy, cancellationToken);
             var adapter = new MessageBusTransportAdapter(messageBus);
             if (forUndeploy)
             {
@@ -148,10 +129,9 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
     }
 
     /// <summary>
-    /// Registers transport diagnostics and token refresh, then starts the MessageBus connection.
+    /// Registers transport diagnostics and starts the MessageBus connection.
     /// </summary>
     /// <param name="messageBus">The transport to start.</param>
-    /// <param name="tokenRefresher">Refreshes credentials when the transport rejects its token.</param>
     /// <param name="timeout">The maximum time to wait for the connection.</param>
     /// <param name="forUndeploy">Redacts diagnostics and reports transport exceptions at debug level.</param>
     /// <param name="cancellationToken">Cancels the wait for the connection.</param>
@@ -159,7 +139,7 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
     /// <exception cref="TimeoutException">The transport did not connect within <paramref name="timeout"/>.</exception>
     /// <exception cref="OperationCanceledException">The connection wait was canceled.</exception>
     internal async Task ConnectMessageBusAsync(
-        Transport messageBus, MessageBusTokenRefresher tokenRefresher, TimeSpan timeout,
+        Transport messageBus, TimeSpan timeout,
         bool forUndeploy, CancellationToken cancellationToken = default)
     {
         var connection = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -181,7 +161,6 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
             {
                 session.LogError(new Exception(message));
             }
-            tokenRefresher.OnTransportException(message);
         };
 
         try
@@ -204,7 +183,7 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
                 throw error;
             }
         }
-        catch when (forUndeploy)
+        catch
         {
             messageBus.Stop();
             throw;
@@ -217,10 +196,24 @@ public partial class CustomerPortalClient : IUndeployMessageBusClient
         session.LogDebug("Message Bus connected with success!");
     }
 
-    private static async Task<MessageBusTokens> FetchMessageBusTokens()
+    internal static TransportConfig CreateTransportConfig(string? address, bool useSsl, IAuthProvider authProvider)
     {
-        var applicationBootInformation =
-            await new GetApplicationBootInformationInput().GetApplicationBootInformationAsync(true);
-        return new MessageBusTokens(applicationBootInformation.MessageBusToken, applicationBootInformation.MessageBusDataGroupsToken);
+        ArgumentNullException.ThrowIfNull(authProvider);
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var gateway) ||
+            (gateway.Scheme != Uri.UriSchemeWss && (useSsl || gateway.Scheme != Uri.UriSchemeWs)))
+        {
+            throw new InvalidOperationException("Portal discovery did not return a valid MessageBus WebSocket endpoint for the configured TLS setting.");
+        }
+
+        return new TransportConfig
+        {
+            ApplicationName = "Customer Portal Client (PortalSDK)",
+            MessageBusUrl = address,
+            AccessTokenCallback = async cancellationToken =>
+            {
+                await authProvider.RenewAuthentication(cancellationToken).ConfigureAwait(false);
+                return authProvider.AccessToken;
+            }
+        };
     }
 }

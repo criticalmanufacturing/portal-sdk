@@ -21,6 +21,18 @@ You can get the tool from the Releases section in GitHub, from npm using `npm in
 
 Below we will provide documentation on each version's usage and commands. This documentation provides the same information as the documentation built-in to the tools themselves. The way to access it depends on the version used but will be explained appropriately below. Since the information is the same here in this README and on the tools themselves you can decide to use whichever you prefer without the fear of missing out on any information.
 
+### Portal 12 connection settings
+
+Both entry points use `ClientConfiguration:EnvironmentUrl` and `ClientConfiguration:ClientId`. The SDK discovers the API, sign-in and MessageBus endpoints at `/.well-known/criticalmanufacturing-configuration`. For LocalDev, set `$env:ClientConfiguration__EnvironmentUrl = 'http://localhost:8080'` before starting the CLI or importing the PowerShell module. Use credentials for that environment. Start a fresh PowerShell process when switching portals because the LBO client caches its connection.
+
+Existing `ClientConfiguration__HostAddress` overrides take precedence over `EnvironmentUrl` and use `ClientConfiguration__UseSsl` (default `true`). Remove both legacy overrides before switching to `EnvironmentUrl`. Tenant, security portal and load balancer settings are no longer used. No separate MessageBus URL is needed.
+
+### Updating the bundled portal clients
+
+Update `src/Common/libs` manually. Use a reviewed Product 12 client from CustomerPortal's `development` branch or an approved release artifact, never a feature branch's generated LBOs. Verify the source commit and compare the DLL hashes before committing: different API surfaces can have the same assembly version. Review runtime dependencies in `src/Common/Common.csproj` and run the solution tests.
+
+After restoring the solution, run `pwsh -NoProfile -File .github/scripts/test-portal-packages.ps1` to publish both entry points, verify the client dependencies and smoke-test CLI help and module import without signing in.
+
 ## Console
 
 - If you downloaded the zip from the Releases section, you just need to run the executable `cmf-portal.exe` with a valid command and/or option(s).

@@ -338,14 +338,12 @@ public class CustomerEnvironmentServicesTests
         var messageBus = new Transport(new TransportConfig
         {
             ApplicationName = "Test",
-            TenantName = "Test",
-            UseLoadBalancing = false,
-            GatewaysConfig = [new GatewayConfig { InternalAddress = "ws://127.0.0.1:65432" }]
+            AccessToken = "test",
+            MessageBusUrl = "ws://127.0.0.1:65432"
         });
-        var tokenRefresher = new MessageBusTokenRefresher(_sessionMock.Object, () => Task.FromResult(new MessageBusTokens("", "")), _ => { });
         _customerPortalClientMock.Setup(c => c.GetMessageBusTransport()).Returns(async () =>
         {
-            Task connecting = client.ConnectMessageBusAsync(messageBus, tokenRefresher, TimeSpan.FromMilliseconds(50), forUndeploy: true);
+            Task connecting = client.ConnectMessageBusAsync(messageBus, TimeSpan.FromMilliseconds(50), forUndeploy: true);
             messageBus.OnException("""{"Data":"Test connection error --token\tfake\u002Btoken"}""");
             await connecting;
             return new MessageBusTransportAdapter(messageBus);

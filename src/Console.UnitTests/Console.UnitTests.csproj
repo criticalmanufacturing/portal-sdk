@@ -26,12 +26,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <Reference Include="Cmf.LightBusinessObjects">
-            <HintPath>..\Common\libs\Cmf.LightBusinessObjects.dll</HintPath>
-        </Reference>
-    </ItemGroup>
-
-    <ItemGroup>
         <ProjectReference Include="..\Console\Console.csproj" />
     </ItemGroup>
 </Project>

@@ -1,0 +1,9 @@
+<Project>
+  <!-- If any project under src does not need LBOs, move this reference into the
+       projects that use them and delete this file if it has no other settings. -->
+  <ItemGroup>
+    <Reference Include="Cmf.LightBusinessObjects">
+      <HintPath>$(MSBuildThisFileDirectory)Common/libs/Cmf.LightBusinessObjects.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

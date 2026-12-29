@@ -1,4 +1,5 @@
 using Cmf.CustomerPortal.Sdk.Common.Handlers;
+using Cmf.CustomerPortal.Sdk.Common;
 using Cmf.CustomerPortal.Sdk.Console.Base;
 using Cmf.CustomerPortal.Sdk.Console.Extensions;
 using System.CommandLine;
@@ -13,6 +14,7 @@ namespace Cmf.CustomerPortal.Sdk.Console.Commands.Deploy
     abstract class DeployEnvironmentCommandBase : BaseCommand
     {
         private readonly bool isInfrastructureAgent;
+        private readonly Option<bool>? blueGreenOption;
 
         protected ReplaceTokensExtension ReplaceTokens { get; }
 
@@ -29,7 +31,7 @@ namespace Cmf.CustomerPortal.Sdk.Console.Commands.Deploy
         /// <param name="description">Command description.</param>
         /// <param name="isInfrastructureAgent">Whether the command deploys an Infrastructure Agent.</param>
         /// <param name="includeNameOption">Whether to add the <c>--name</c> option.</param>
-        protected DeployEnvironmentCommandBase(string name, string description, bool isInfrastructureAgent, bool includeNameOption) : base(name, description)
+        protected DeployEnvironmentCommandBase(string name, string description, bool isInfrastructureAgent, bool includeNameOption, bool includeBlueGreen = false) : base(name, description)
         {
             this.isInfrastructureAgent = isInfrastructureAgent;
 
@@ -38,6 +40,11 @@ namespace Cmf.CustomerPortal.Sdk.Console.Commands.Deploy
             if (!isInfrastructureAgent)
             {
                 PackageOptions = Use(new EnvironmentPackageOptionsExtension());
+                if (includeBlueGreen)
+                {
+                    blueGreenOption = new Option<bool>("--blue-green") { Description = Resources.DeploymentBlueGreenHelp };
+                    Options.Add(blueGreenOption);
+                }
             }
             DeploymentOptions = Use(new DeploymentOptionsExtension());
 
@@ -73,7 +80,8 @@ namespace Cmf.CustomerPortal.Sdk.Console.Commands.Deploy
                 parseResult.GetValue(DeploymentOptions.DeploymentTimeoutMinutes),
                 parseResult.GetValue(DeploymentOptions.DeploymentTimeoutMinutesToGetSomeMBMsg),
                 parseResult.GetValue(DeploymentOptions.TerminateOtherVersionsRemove),
-                parseResult.GetValue(DeploymentOptions.TerminateOtherVersionsRemoveVolumes));
+                parseResult.GetValue(DeploymentOptions.TerminateOtherVersionsRemoveVolumes),
+                blueGreenOption != null && parseResult.GetValue(blueGreenOption));
         }
     }
 }

@@ -9,6 +9,7 @@ using Cmf.CustomerPortal.Sdk.Console.Commands.Get;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Healthcheck;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Logs;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Publish;
+using Cmf.CustomerPortal.Sdk.Console.Commands.Switch;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Undeploy;
 using System.CommandLine;
 using System.CommandLine.Parsing;
@@ -46,6 +47,7 @@ namespace Cmf.CustomerPortal.Sdk.Console
             rootCommand.Subcommands.Add(Verb("download", Resources.VerbDownloadHelp, new DownloadArtifactsCommand()));
             rootCommand.Subcommands.Add(Verb("get", Resources.VerbGetHelp, new GetEnvironmentCommand(), new GetDeploymentPackageCommand()));
             rootCommand.Subcommands.Add(Verb("logs", Resources.VerbLogsHelp, new LogsEnvironmentCommand()));
+            rootCommand.Subcommands.Add(Verb("switch", Resources.VerbSwitchHelp, new SwitchEnvironmentCommand()));
 
             // deprecated legacy commands without a matching verb, listed after the verbs so their help points to the replacement
             rootCommand.Subcommands.Add(new Legacy.CheckAgentConnectionCommand());

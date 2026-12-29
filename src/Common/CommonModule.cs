@@ -21,6 +21,8 @@ namespace Cmf.CustomerPortal.Sdk.Common
 
             // Add Handlers
             serviceCollection.AddTransient<Handlers.NewEnvironmentHandler>();
+            serviceCollection.AddTransient<Handlers.BlueGreenEnvironmentHandler>();
+            serviceCollection.AddTransient<Handlers.BlueGreenSwitchHandler>();
             serviceCollection.AddTransient<Handlers.LoginHandler>();
             serviceCollection.AddTransient<Handlers.NewInfrastructureHandler>();
             serviceCollection.AddTransient<Handlers.GetAgentConnectionHandler>();

@@ -14,7 +14,7 @@ namespace Cmf.CustomerPortal.Sdk.Console.Commands.Deploy
             Arity = ArgumentArity.ZeroOrOne
         };
 
-        public DeployEnvironmentCommand() : base("env", Resources.NounDeployEnvironmentHelp, isInfrastructureAgent: false, includeNameOption: false)
+        public DeployEnvironmentCommand() : base("env", Resources.NounDeployEnvironmentHelp, isInfrastructureAgent: false, includeNameOption: false, includeBlueGreen: true)
         {
             Aliases.Add("environment");
             Arguments.Add(nameArgument);

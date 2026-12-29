@@ -18,7 +18,8 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
         IEnvironmentUtilities newEnvironmentUtilities,
         IEnvironmentDeploymentHandler environmentDeploymentHandler,
         ICustomerEnvironmentServices customerEnvironmentServices,
-        ILicenseServices licenseService)
+        ILicenseServices licenseService,
+        BlueGreenEnvironmentHandler blueGreenEnvironmentHandler = null)
         : AbstractHandler(session, true)
     {
 
@@ -40,11 +41,25 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
             double? minutesTimeoutMainTask,
             double? minutesTimeoutToGetSomeMBMsg,
             bool terminateOtherVersionsRemove,
-            bool terminateOtherVersionsRemoveVolumes
+            bool terminateOtherVersionsRemoveVolumes,
+            bool blueGreen = false
         )
         {
             // login
             await EnsureLogin();
+
+            string? rawParameters = null;
+            if (parameters != null)
+            {
+                rawParameters = await fileSystem.File.ReadAllTextAsync(parameters.FullName);
+                rawParameters = await Utils.ReplaceTokens(Session, rawParameters, replaceTokens, true);
+            }
+
+            if (blueGreen)
+            {
+                await blueGreenEnvironmentHandler.Run(name, minutesTimeoutMainTask, minutesTimeoutToGetSomeMBMsg, rawParameters);
+                return;
+            }
 
             // build name and parameters if needed
             if (string.IsNullOrWhiteSpace(name))
@@ -53,14 +68,6 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
                 var baselineTicks = new DateTime(2021, 1, 1).Ticks;
                 var diffTicks = DateTime.Now.Ticks - baselineTicks;
                 name = "env-" + diffTicks.ToString("x") + new Random().Next(0, 100);
-            }
-
-            string rawParameters = null;
-
-            if (parameters != null)
-            {
-                rawParameters = await fileSystem.File.ReadAllTextAsync(parameters.FullName);
-                rawParameters = await Utils.ReplaceTokens(Session, rawParameters, replaceTokens, true);
             }
 
             Session.LogInformation($"Checking if customer environment {name} exists...");

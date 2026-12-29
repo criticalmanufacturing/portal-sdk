@@ -9,6 +9,7 @@ using Cmf.CustomerPortal.Sdk.Console.Commands.Healthcheck;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Logs;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Publish;
 using Cmf.CustomerPortal.Sdk.Console.Commands.Undeploy;
+using Cmf.CustomerPortal.Sdk.Console.Commands.Switch;
 using System.CommandLine;
 
 namespace Console.UnitTests;
@@ -21,6 +22,7 @@ public class VerbNounCommandTests(CommandLineFixture fixture) : IClassFixture<Co
     public static TheoryData<string, Type> CommandLines => new()
     {
         { "deploy env", typeof(DeployEnvironmentCommand) },
+        { "deploy env blue --blue-green -params \"{file}\"", typeof(DeployEnvironmentCommand) },
         { "deploy env my-env -params \"{file}\" -lic \"L1,L2\" -s site -pck package -trg dockerswarm --replace-tokens A=1 B=2", typeof(DeployEnvironmentCommand) },
         { "deploy environment my-env -ci infra -d desc -type Staging -o \"{dir}\" -i -tov -tovr -tovrv -to 10 -tombm 5", typeof(DeployEnvironmentCommand) },
         { "deploy agent", typeof(DeployAgentCommand) },
@@ -54,6 +56,8 @@ public class VerbNounCommandTests(CommandLineFixture fixture) : IClassFixture<Co
         { "logs env my-env --output \"{dir}\" --type installation", typeof(LogsEnvironmentCommand) },
         { "logs env my-env -f json -o logs.json", typeof(LogsEnvironmentCommand) },
         { "logs environment my-env --format Table", typeof(LogsEnvironmentCommand) },
+        { "switch env my-env", typeof(SwitchEnvironmentCommand) },
+        { "switch environment my-env --resume", typeof(SwitchEnvironmentCommand) },
     };
 
     [Theory]
@@ -84,6 +88,7 @@ public class VerbNounCommandTests(CommandLineFixture fixture) : IClassFixture<Co
     [InlineData("get deploymentpackage my-package:1.0.0", "name", "my-package:1.0.0")]
     [InlineData("get deploymentpackage @criticalmanufacturing\\mes:12.0.0", "name", "@criticalmanufacturing\\mes:12.0.0")]
     [InlineData("logs env my-env", "name", "my-env")]
+    [InlineData("switch env my-env", "name", "my-env")]
     public void CommandLine_ReadsNameFromPositionalArgument(string commandLine, string argumentName, string expectedName)
     {
         // Act

@@ -41,6 +41,9 @@ jobs:
       - name: Run Unit Tests with Coverage
         run: |
           dotnet test Cmf.CustomerPortal.Sdk.sln --no-build --no-restore --configuration Release --collect:"XPlat Code Coverage" --logger trx --results-directory TestResults
+      - name: Verify published CLI and PowerShell clients
+        shell: pwsh
+        run: ./.github/scripts/test-portal-packages.ps1
       - name: Merge Coverage Reports
         run: |
           dotnet tool install --global dotnet-reportgenerator-globaltool

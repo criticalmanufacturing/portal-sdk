@@ -85,7 +85,7 @@ namespace Cmf.CustomerPortal.Sdk.Common
         /// Configures the LBO client with the configuration read from the appsettings file.
         /// Registers a callback to cache the token if one wasn't provided.
         /// </summary>
-        /// <param name="token">Token to configure the LBOs client with.</param>
+        /// <param name="token">PAT or OAuth refresh token to configure the LBO client with. Product 12 exchanges this value using its token provider.</param>
         private void ConfigureLBOs(string token)
         {
             // Create the provider configuration function

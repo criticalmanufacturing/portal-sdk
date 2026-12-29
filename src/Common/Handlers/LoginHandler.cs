@@ -8,7 +8,7 @@ using System.Threading;
 
 namespace Cmf.CustomerPortal.Sdk.Common.Handlers
 {
-    /// <summary>Stores a supplied PAT or the refresh token from a browser login.</summary>
+    /// <summary>Stores a supplied portal token or the refresh token from a browser login.</summary>
     public class LoginHandler : AbstractHandler
     {
         private readonly Func<ClientConfiguration, HttpClient, CancellationToken, Task<IAuthProvider>> _createProvider;
@@ -24,7 +24,7 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
         }
 
         /// <summary>Signs in interactively when no token is supplied.</summary>
-        /// <param name="pat">Optional personal access token.</param>
+        /// <param name="pat">Optional portal token. Interactive login supplies the OAuth refresh token returned by Product 12.</param>
         /// <returns>A task that completes after saving the credential.</returns>
         public async Task Run(string pat)
         {
@@ -38,11 +38,13 @@ namespace Cmf.CustomerPortal.Sdk.Common.Handlers
                 using var httpClient = new HttpClient();
                 var provider = await _createProvider(configuration, httpClient, CancellationToken.None);
                 await provider.Authenticate(CancellationToken.None);
-                pat = provider.RefreshToken;
-                if (string.IsNullOrWhiteSpace(pat))
+                var refreshToken = provider.RefreshToken;
+                if (string.IsNullOrWhiteSpace(refreshToken))
                 {
                     throw new InvalidOperationException("Interactive login did not return a refresh token.");
                 }
+
+                pat = refreshToken;
             }
 
             Session.ConfigureSession(pat);

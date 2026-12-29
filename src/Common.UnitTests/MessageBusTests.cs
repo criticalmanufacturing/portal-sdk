@@ -14,7 +14,7 @@ public class MessageBusTests
     [InlineData("ws://localhost:8080/messagebus", false)]
     [InlineData("wss://gateway.example.com:8443/portal/messagebus", true)]
     [InlineData("wss://gateway.example.com/messagebus", false)]
-    public async Task Transport_UsesDiscoveredAddressAndRenewsOnReconnect(string address, bool useSsl)
+    public async Task Transport_UsesDiscoveredAddressAndRenewsAccessTokenForEachReconnect(string address, bool useSsl)
     {
         using var cancellation = new CancellationTokenSource();
         var provider = new Mock<IAuthProvider>(MockBehavior.Strict);
@@ -28,6 +28,7 @@ public class MessageBusTests
         Assert.Equal(address, config.MessageBusUrl);
         Assert.Equal("access-1", await config.AccessTokenCallback(cancellation.Token));
         Assert.Equal("access-2", await config.AccessTokenCallback(cancellation.Token));
+        provider.Verify(auth => auth.RenewAuthentication(cancellation.Token), Times.Exactly(2));
     }
 
     /// <summary>Rejects missing, invalid or downgraded URLs before disclosing credentials.</summary>
